@@ -1,0 +1,39 @@
+name: Build IPA (sem assinatura)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Obter dependências
+        run: flutter pub get
+
+      - name: Rodar testes
+        run: flutter test
+
+      - name: Compilar iOS (release, sem assinatura)
+        run: flutter build ios --release --no-codesign
+
+      - name: Empacotar .ipa sem assinatura
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/
+          cd build/ipa
+          zip -r ../meu_player-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meu_player-unsigned-ipa
+          path: build/meu_player-unsigned.ipa
