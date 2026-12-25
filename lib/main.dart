@@ -12,6 +12,10 @@ void main() {
 
 const String _radioBrowserUrl =
     'https://de1.api.radio-browser.info/json/stations/search';
+const String _audiusApiUrl = 'https://api.audius.co/v1';
+const String _audiusAppName = 'MeuPlayer';
+
+enum FonteMidia { nenhuma, arquivo, radio, audius }
 
 class Musica {
   Musica({required this.caminho, required this.titulo});
@@ -69,6 +73,68 @@ List<Estacao> parsearEstacoes(String corpo) {
   return estacoes;
 }
 
+class FaixaAudius {
+  FaixaAudius({
+    required this.id,
+    required this.titulo,
+    required this.artista,
+    required this.duracaoSegundos,
+    required this.capa,
+  });
+
+  final String id;
+  final String titulo;
+  final String artista;
+  final int duracaoSegundos;
+  final String capa;
+
+  String get tituloComArtista =>
+      artista.isEmpty ? titulo : '$titulo — $artista';
+
+  Duration get duracao => Duration(seconds: duracaoSegundos);
+}
+
+List<FaixaAudius> parsearFaixasAudius(String corpo) {
+  final dados = jsonDecode(corpo);
+  if (dados is! Map) return [];
+  final lista = dados['data'];
+  if (lista is! List) return [];
+  final faixas = <FaixaAudius>[];
+  for (final item in lista) {
+    if (item is! Map) continue;
+    final id = (item['id'] ?? '').toString().trim();
+    final titulo = (item['title'] ?? '').toString().trim();
+    if (id.isEmpty || titulo.isEmpty) continue;
+    if (item['is_available'] == false) continue;
+    final usuario = item['user'];
+    final artista = usuario is Map
+        ? (usuario['name'] ?? '').toString().trim()
+        : '';
+    final arte = item['artwork'];
+    var capa = '';
+    if (arte is Map) {
+      capa = (arte['480x480'] ?? arte['150x150'] ?? '').toString().trim();
+    }
+    final duracaoBruta = item['duration'];
+    final duracao = duracaoBruta is num
+        ? duracaoBruta.toInt()
+        : int.tryParse('$duracaoBruta') ?? 0;
+    faixas.add(
+      FaixaAudius(
+        id: id,
+        titulo: titulo,
+        artista: artista,
+        duracaoSegundos: duracao < 0 ? 0 : duracao,
+        capa: capa.startsWith('http') ? capa : '',
+      ),
+    );
+  }
+  return faixas;
+}
+
+String urlAudiusStream(String id) =>
+    '$_audiusApiUrl/tracks/$id/stream?app_name=$_audiusAppName';
+
 String formatarDuracao(Duration? duracao) {
   if (duracao == null || duracao.isNegative) return '0:00';
   final minutos = duracao.inMinutes;
@@ -107,20 +173,27 @@ class _PlayerPageState extends State<PlayerPage> {
   final AudioPlayer _player = AudioPlayer();
   final List<Musica> _musicas = [];
   final List<Estacao> _estacoes = [];
+  final List<FaixaAudius> _faixasAudius = [];
   final TextEditingController _buscaController = TextEditingController();
+  final TextEditingController _buscaAudiusController = TextEditingController();
 
   int _aba = 0;
+  FonteMidia _fonte = FonteMidia.nenhuma;
   int? _indiceAtual;
   String? _tituloAtual;
   String? _urlEstacaoAtual;
-  bool _aoVivo = false;
   bool _carregandoEstacoes = false;
   bool _buscouEstacoes = false;
+  bool _carregandoAudius = false;
+  bool _buscouAudius = false;
   String? _erro;
+
+  bool get _aoVivo => _fonte == FonteMidia.radio;
 
   @override
   void dispose() {
     _buscaController.dispose();
+    _buscaAudiusController.dispose();
     _player.dispose();
     super.dispose();
   }
@@ -153,10 +226,10 @@ class _PlayerPageState extends State<PlayerPage> {
       await _player.setFilePath(musica.caminho);
       if (!mounted) return;
       setState(() {
+        _fonte = FonteMidia.arquivo;
         _indiceAtual = indice;
         _tituloAtual = musica.titulo;
         _urlEstacaoAtual = null;
-        _aoVivo = false;
         _erro = null;
       });
       await _player.play();
@@ -170,15 +243,33 @@ class _PlayerPageState extends State<PlayerPage> {
       await _player.setUrl(estacao.url);
       if (!mounted) return;
       setState(() {
+        _fonte = FonteMidia.radio;
         _indiceAtual = null;
         _tituloAtual = estacao.nome;
         _urlEstacaoAtual = estacao.url;
-        _aoVivo = true;
         _erro = null;
       });
       await _player.play();
     } catch (e) {
       _mostrarErro('Não foi possível tocar "${estacao.nome}": $e');
+    }
+  }
+
+  Future<void> _tocarFaixaAudius(int indice) async {
+    final faixa = _faixasAudius[indice];
+    try {
+      await _player.setUrl(urlAudiusStream(faixa.id));
+      if (!mounted) return;
+      setState(() {
+        _fonte = FonteMidia.audius;
+        _indiceAtual = indice;
+        _tituloAtual = faixa.tituloComArtista;
+        _urlEstacaoAtual = null;
+        _erro = null;
+      });
+      await _player.play();
+    } catch (e) {
+      _mostrarErro('Não foi possível tocar "${faixa.titulo}": $e');
     }
   }
 
@@ -191,17 +282,27 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   Future<void> _paraAnterior() async {
-    if (_aoVivo || _musicas.isEmpty) return;
-    final atual = _indiceAtual ?? 0;
-    final anterior = atual > 0 ? atual - 1 : _musicas.length - 1;
-    await _tocarMusica(anterior);
+    if (_fonte == FonteMidia.arquivo && _musicas.isNotEmpty) {
+      final atual = _indiceAtual ?? 0;
+      final anterior = atual > 0 ? atual - 1 : _musicas.length - 1;
+      await _tocarMusica(anterior);
+    } else if (_fonte == FonteMidia.audius && _faixasAudius.isNotEmpty) {
+      final atual = _indiceAtual ?? 0;
+      final anterior = atual > 0 ? atual - 1 : _faixasAudius.length - 1;
+      await _tocarFaixaAudius(anterior);
+    }
   }
 
   Future<void> _paraProxima() async {
-    if (_aoVivo || _musicas.isEmpty) return;
-    final atual = _indiceAtual ?? _musicas.length - 1;
-    final proxima = atual < _musicas.length - 1 ? atual + 1 : 0;
-    await _tocarMusica(proxima);
+    if (_fonte == FonteMidia.arquivo && _musicas.isNotEmpty) {
+      final atual = _indiceAtual ?? _musicas.length - 1;
+      final proxima = atual < _musicas.length - 1 ? atual + 1 : 0;
+      await _tocarMusica(proxima);
+    } else if (_fonte == FonteMidia.audius && _faixasAudius.isNotEmpty) {
+      final atual = _indiceAtual ?? _faixasAudius.length - 1;
+      final proxima = atual < _faixasAudius.length - 1 ? atual + 1 : 0;
+      await _tocarFaixaAudius(proxima);
+    }
   }
 
   Future<void> _carregarEstacoes(String busca) async {
@@ -255,14 +356,75 @@ class _PlayerPageState extends State<PlayerPage> {
     }
   }
 
+  Future<void> _carregarAudius(String busca) async {
+    setState(() {
+      _carregandoAudius = true;
+      _erro = null;
+    });
+    try {
+      final termo = busca.trim();
+      final Uri uri;
+      if (termo.isEmpty) {
+        uri = Uri.parse(
+          '$_audiusApiUrl/tracks/trending',
+        ).replace(queryParameters: {'app_name': _audiusAppName, 'limit': '30'});
+      } else {
+        uri = Uri.parse('$_audiusApiUrl/tracks/search').replace(
+          queryParameters: {
+            'query': termo,
+            'app_name': _audiusAppName,
+            'limit': '30',
+          },
+        );
+      }
+      final resposta = await http.get(uri);
+      if (!mounted) return;
+      if (resposta.statusCode != 200) {
+        setState(() {
+          _carregandoAudius = false;
+          _buscouAudius = true;
+          _erro = 'A busca do Audius falhou (código ${resposta.statusCode}).';
+        });
+        return;
+      }
+      final faixas = parsearFaixasAudius(resposta.body);
+      setState(() {
+        _faixasAudius
+          ..clear()
+          ..addAll(faixas);
+        _carregandoAudius = false;
+        _buscouAudius = true;
+        if (faixas.isEmpty) {
+          _erro = termo.isEmpty
+              ? 'Nenhuma música em destaque no Audius.'
+              : 'Nenhuma música encontrada para "$termo" no Audius.';
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _carregandoAudius = false;
+        _buscouAudius = true;
+        _erro = 'Sem conexão com o Audius: $e';
+      });
+    }
+  }
+
   void _buscarEstacoes() {
     _carregarEstacoes(_buscaController.text);
+  }
+
+  void _buscarAudius() {
+    _carregarAudius(_buscaAudiusController.text);
   }
 
   void _selecionarAba(int indice) {
     setState(() => _aba = indice);
     if (indice == 1 && !_buscouEstacoes && !_carregandoEstacoes) {
       _carregarEstacoes('');
+    }
+    if (indice == 2 && !_buscouAudius && !_carregandoAudius) {
+      _carregarAudius('');
     }
   }
 
@@ -295,7 +457,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 ),
               ),
             ),
-          Expanded(child: _aba == 0 ? _abaArquivos() : _abaRadio()),
+          Expanded(child: _conteudoAba()),
           if (temFaixa) _barraDeReproducao(_tituloAtual!),
         ],
       ),
@@ -313,9 +475,25 @@ class _PlayerPageState extends State<PlayerPage> {
             selectedIcon: Icon(Icons.radio),
             label: 'Rádio',
           ),
+          NavigationDestination(
+            icon: Icon(Icons.cloud_outlined),
+            selectedIcon: Icon(Icons.cloud),
+            label: 'Audius',
+          ),
         ],
       ),
     );
+  }
+
+  Widget _conteudoAba() {
+    switch (_aba) {
+      case 0:
+        return _abaArquivos();
+      case 1:
+        return _abaRadio();
+      default:
+        return _abaAudius();
+    }
   }
 
   Widget _abaArquivos() {
@@ -347,7 +525,7 @@ class _PlayerPageState extends State<PlayerPage> {
       itemCount: _musicas.length,
       itemBuilder: (context, i) {
         final musica = _musicas[i];
-        final selecionada = !_aoVivo && i == _indiceAtual;
+        final selecionada = _fonte == FonteMidia.arquivo && i == _indiceAtual;
         return ListTile(
           selected: selecionada,
           leading: Icon(
@@ -410,8 +588,7 @@ class _PlayerPageState extends State<PlayerPage> {
               itemCount: _estacoes.length,
               itemBuilder: (context, i) {
                 final estacao = _estacoes[i];
-                final selecionada =
-                    _aoVivo && _urlEstacaoAtual == estacao.url;
+                final selecionada = _aoVivo && _urlEstacaoAtual == estacao.url;
                 final detalhes = [
                   if (estacao.tags.isNotEmpty)
                     estacao.tags.split(',').take(3).join(', '),
@@ -440,6 +617,102 @@ class _PlayerPageState extends State<PlayerPage> {
             ),
           ),
       ],
+    );
+  }
+
+  Widget _abaAudius() {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _buscaAudiusController,
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (_) => _buscarAudius(),
+                  decoration: const InputDecoration(
+                    labelText: 'Buscar música',
+                    hintText: 'Ex.: lofi, eletrônica, rock',
+                    prefixIcon: Icon(Icons.search),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: _carregandoAudius ? null : _buscarAudius,
+                child: const Text('Buscar'),
+              ),
+            ],
+          ),
+        ),
+        if (_carregandoAudius)
+          const Expanded(child: Center(child: CircularProgressIndicator()))
+        else if (_faixasAudius.isEmpty)
+          Expanded(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  _buscouAudius
+                      ? 'Nenhuma música para mostrar.'
+                      : 'Músicas em destaque do Audius aparecem aqui.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+          )
+        else
+          Expanded(
+            child: ListView.builder(
+              itemCount: _faixasAudius.length,
+              itemBuilder: (context, i) {
+                final faixa = _faixasAudius[i];
+                final selecionada =
+                    _fonte == FonteMidia.audius && i == _indiceAtual;
+                final detalhes = [
+                  if (faixa.artista.isNotEmpty) faixa.artista,
+                  if (faixa.duracaoSegundos > 0) formatarDuracao(faixa.duracao),
+                ].join(' • ');
+                return ListTile(
+                  selected: selecionada,
+                  leading: _capaFaixa(faixa, selecionada),
+                  title: Text(
+                    faixa.titulo,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: detalhes.isEmpty
+                      ? null
+                      : Text(
+                          detalhes,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                  onTap: () => _tocarFaixaAudius(i),
+                );
+              },
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _capaFaixa(FaixaAudius faixa, bool selecionada) {
+    final icone = Icon(selecionada ? Icons.graphic_eq : Icons.music_note);
+    if (faixa.capa.isEmpty) return icone;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(4),
+      child: Image.network(
+        faixa.capa,
+        width: 48,
+        height: 48,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) =>
+            SizedBox(width: 48, height: 48, child: Center(child: icone)),
+      ),
     );
   }
 
@@ -480,8 +753,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 return StreamBuilder<Duration>(
                   stream: _player.positionStream,
                   builder: (context, snapshotPosicao) {
-                    final posicaoBruta =
-                        snapshotPosicao.data ?? Duration.zero;
+                    final posicaoBruta = snapshotPosicao.data ?? Duration.zero;
                     final posicao =
                         posicaoBruta > duracao && duracao > Duration.zero
                         ? duracao
@@ -492,9 +764,10 @@ class _PlayerPageState extends State<PlayerPage> {
                     return Column(
                       children: [
                         Slider(
-                          value: posicao.inMilliseconds
-                              .toDouble()
-                              .clamp(0, maximo),
+                          value: posicao.inMilliseconds.toDouble().clamp(
+                            0,
+                            maximo,
+                          ),
                           max: maximo,
                           onChanged: duracao > Duration.zero
                               ? (valor) => _player.seek(
@@ -531,7 +804,9 @@ class _PlayerPageState extends State<PlayerPage> {
                   IconButton(
                     tooltip: tocando ? 'Pausar' : 'Tocar',
                     iconSize: 48,
-                    icon: Icon(tocando ? Icons.pause_circle : Icons.play_circle),
+                    icon: Icon(
+                      tocando ? Icons.pause_circle : Icons.play_circle,
+                    ),
                     onPressed: _alternarReproducao,
                   ),
                   IconButton(

@@ -8,9 +8,15 @@ Este é um app original. Não usa código, marca ou fontes de música de outros 
 
 - Aba **Arquivos**: adicionar vários arquivos de áudio do aparelho, com tocar, pausar, anterior/próxima e barra de progresso
 - Aba **Rádio**: streaming de estações de rádio públicas da internet
-- Busca de estações por nome (ex.: jazz, rock, notícias)
+- Aba **Audius**: buscar e tocar músicas do catálogo aberto do Audius
+- Busca de estações e de músicas, com lista de destaques ao abrir a aba
 
-A aba Rádio usa a API pública e aberta [Radio Browser](https://www.radio-browser.info/). As estações são transmissões públicas e legais de rádio na internet. O app não usa fontes nem APIs de apps de terceiros.
+### Fontes de streaming
+
+- **Rádio**: usa a API pública e aberta [Radio Browser](https://www.radio-browser.info/). As estações são transmissões públicas e legais de rádio na internet.
+- **Audius**: usa a API pública e gratuita [Audius](https://audius.co/), em `https://api.audius.co/v1`. Não precisa de chave de API nem de conta. O app se identifica como `MeuPlayer` no parâmetro `app_name`, como a API pede. A busca usa `/tracks/search` e os destaques usam `/tracks/trending`; o áudio vem de `/tracks/{id}/stream`, que redireciona para o arquivo de áudio. As músicas pertencem aos artistas que as publicaram e seguem a licença de cada uma.
+
+O app não usa fontes nem APIs de apps de terceiros.
 
 ## Rodar localmente
 
@@ -50,4 +56,3 @@ Para assinar, configure a sua equipe em `ios/Runner.xcworkspace` no Xcode.
 ## Como contribuir
 
 Abra uma issue ou envie um pull request.
-# meu_player
