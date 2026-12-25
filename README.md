@@ -50,3 +50,4 @@ Para assinar, configure a sua equipe em `ios/Runner.xcworkspace` no Xcode.
 ## Como contribuir
 
 Abra uma issue ou envie um pull request.
+# meu_player
