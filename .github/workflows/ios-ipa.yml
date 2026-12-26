@@ -31,9 +31,9 @@ jobs:
           mkdir -p build/ipa/Payload
           cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/
           cd build/ipa
-          zip -r ../meu_player-unsigned.ipa Payload
+          zip -r ../jamplayer-unsigned.ipa Payload
 
       - uses: actions/upload-artifact@v4
         with:
-          name: meu_player-unsigned-ipa
-          path: build/meu_player-unsigned.ipa
+          name: jamplayer-unsigned-ipa
+          path: build/jamplayer-unsigned.ipa

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:meu_player/fontes.dart';
 import 'package:meu_player/main.dart';
 
 void main() {
@@ -8,6 +9,15 @@ void main() {
     expect(formatarDuracao(const Duration(seconds: 5)), '0:05');
     expect(formatarDuracao(const Duration(minutes: 3, seconds: 7)), '3:07');
     expect(formatarDuracao(const Duration(minutes: 61, seconds: 0)), '61:00');
+  });
+
+  test('converte durações em texto para segundos', () {
+    expect(parsearDuracaoEmSegundos(''), 0);
+    expect(parsearDuracaoEmSegundos('abc'), 0);
+    expect(parsearDuracaoEmSegundos('0:05'), 5);
+    expect(parsearDuracaoEmSegundos('3:07'), 187);
+    expect(parsearDuracaoEmSegundos('01:02:03'), 3723);
+    expect(parsearDuracaoEmSegundos('125.4'), 125);
   });
 
   test('lê estações da resposta da API e ignora entradas inválidas', () {
@@ -73,20 +83,156 @@ void main() {
   test('monta a URL de stream do Audius com o nome do app', () {
     expect(
       urlAudiusStream('JNXQ74Z'),
-      'https://api.audius.co/v1/tracks/JNXQ74Z/stream?app_name=MeuPlayer',
+      'https://api.audius.co/v1/tracks/JNXQ74Z/stream?app_name=JamPlayer',
     );
   });
 
-  testWidgets('Mostra o estado vazio e as abas Arquivos, Rádio e Audius', (
-    tester,
-  ) async {
-    await tester.pumpWidget(const MeuPlayerApp());
-
-    expect(find.text('Meu Player'), findsOneWidget);
-    expect(find.textContaining('Nenhuma música ainda.'), findsOneWidget);
-    expect(find.text('Adicionar músicas'), findsOneWidget);
-    expect(find.text('Arquivos'), findsOneWidget);
-    expect(find.text('Rádio'), findsOneWidget);
-    expect(find.text('Audius'), findsOneWidget);
+  test('lê podcasts da resposta do iTunes e ignora entradas sem feed', () {
+    const corpo = '''
+    {
+      "resultCount": 3,
+      "results": [
+        {
+          "collectionId": 123,
+          "collectionName": "Pod A",
+          "artistName": "Artista A",
+          "feedUrl": "https://exemplo.com/a.xml",
+          "artworkUrl600": "https://exemplo.com/a.jpg",
+          "artworkUrl100": "https://exemplo.com/a100.jpg"
+        },
+        {"collectionName": "Sem feed", "feedUrl": ""},
+        {
+          "collectionId": 456,
+          "collectionName": "Pod B",
+          "artistName": "Artista B",
+          "feedUrl": "http://exemplo.com/b.xml",
+          "artworkUrl100": "https://exemplo.com/b100.jpg"
+        }
+      ]
+    }
+    ''';
+    final podcasts = parsearPodcasts(corpo);
+    expect(podcasts.length, 2);
+    expect(podcasts[0].id, '123');
+    expect(podcasts[0].titulo, 'Pod A');
+    expect(podcasts[0].artista, 'Artista A');
+    expect(podcasts[0].feedUrl, 'https://exemplo.com/a.xml');
+    expect(podcasts[0].capa, 'https://exemplo.com/a.jpg');
+    expect(podcasts[1].id, '456');
+    expect(podcasts[1].capa, 'https://exemplo.com/b100.jpg');
+    expect(parsearPodcasts('{"erro": true}'), isEmpty);
   });
+
+  test('lê episódios de um feed RSS de podcast', () {
+    const rss = '''<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+      <channel>
+        <title>Canal</title>
+        <itunes:image href="https://exemplo.com/canal.jpg"/>
+        <item>
+          <title>Episódio 1</title>
+          <enclosure url="https://exemplo.com/ep1.mp3" length="123" type="audio/mpeg"/>
+          <itunes:duration>01:02:03</itunes:duration>
+          <itunes:image href="https://exemplo.com/ep1.jpg"/>
+        </item>
+        <item>
+          <title>Vídeo</title>
+          <enclosure url="https://exemplo.com/video.mp4" type="video/mp4"/>
+        </item>
+        <item>
+          <title>Sem áudio</title>
+        </item>
+        <item>
+          <title>Episódio 2</title>
+          <enclosure url="http://exemplo.com/ep2.mp3" type=""/>
+          <itunes:duration>125</itunes:duration>
+        </item>
+      </channel>
+    </rss>
+    ''';
+    final episodios = parsearEpisodiosRss(
+      rss,
+      capaPadrao: 'https://exemplo.com/padrao.jpg',
+    );
+    expect(episodios.length, 2);
+    expect(episodios[0].titulo, 'Episódio 1');
+    expect(episodios[0].url, 'https://exemplo.com/ep1.mp3');
+    expect(episodios[0].duracaoSegundos, 3723);
+    expect(episodios[0].capa, 'https://exemplo.com/ep1.jpg');
+    expect(episodios[1].titulo, 'Episódio 2');
+    expect(episodios[1].url, 'http://exemplo.com/ep2.mp3');
+    expect(episodios[1].duracaoSegundos, 125);
+    expect(episodios[1].capa, 'https://exemplo.com/canal.jpg');
+  });
+
+  test('lê itens do Internet Archive e normaliza título e criador', () {
+    const corpo = '''
+    {
+      "response": {
+        "numFound": 4,
+        "docs": [
+          {"identifier": "DWK123", "title": "Curses From Past Times (LP)", "creator": "ProleteR"},
+          {"identifier": "abc", "title": ["Título", "Extra"], "creator": ["A", "B"]},
+          {"title": "Sem id"},
+          {"identifier": "so-id"}
+        ]
+      }
+    }
+    ''';
+    final itens = parsearItensAcervo(corpo);
+    expect(itens.length, 3);
+    expect(itens[0].id, 'DWK123');
+    expect(itens[0].titulo, 'Curses From Past Times (LP)');
+    expect(itens[0].criador, 'ProleteR');
+    expect(itens[0].capa, 'https://archive.org/services/img/DWK123');
+    expect(itens[1].titulo, 'Título, Extra');
+    expect(itens[1].criador, 'A, B');
+    expect(itens[2].titulo, 'so-id');
+    expect(itens[2].criador, '');
+    expect(parsearItensAcervo('{"response": {}}'), isEmpty);
+    expect(parsearItensAcervo('[]'), isEmpty);
+  });
+
+  test('lê faixas MP3 do Internet Archive e ordena pelo número da faixa', () {
+    const corpo = '''
+    {
+      "files": [
+        {"name": "02-b.mp3", "title": "Segunda", "artist": "Art", "length": "04:29", "format": "VBR MP3", "track": "02"},
+        {"name": "cover.jpg", "format": "JPEG"},
+        {"name": "01-a.mp3", "format": "MP3", "length": "125.4", "track": "01"},
+        {"name": "03-c.mp3", "title": "", "format": "128Kbps MP3"}
+      ]
+    }
+    ''';
+    final faixas = parsearFaixasAcervo(corpo, idItem: 'DWK123');
+    expect(faixas.length, 3);
+    expect(faixas[0].titulo, '01-a');
+    expect(faixas[0].duracaoSegundos, 125);
+    expect(faixas[0].url, 'https://archive.org/download/DWK123/01-a.mp3');
+    expect(faixas[1].titulo, 'Segunda');
+    expect(faixas[1].artista, 'Art');
+    expect(faixas[1].duracaoSegundos, 269);
+    expect(faixas[2].titulo, '03-c');
+    expect(
+      urlFaixaAcervo('abc', 'Pasta/Meu Áudio.mp3'),
+      'https://archive.org/download/abc/Pasta/Meu%20%C3%81udio.mp3',
+    );
+    expect(parsearFaixasAcervo('{"files": []}', idItem: 'x'), isEmpty);
+  });
+
+  testWidgets(
+    'Mostra o estado vazio e as abas Arquivos, Rádio, Audius, Podcast e Acervo',
+    (tester) async {
+      await tester.pumpWidget(const JamPlayerApp());
+
+      expect(find.text('JamPlayer'), findsOneWidget);
+      expect(find.textContaining('Nenhuma música ainda.'), findsOneWidget);
+      expect(find.text('Adicionar músicas'), findsOneWidget);
+      expect(find.text('Arquivos'), findsOneWidget);
+      expect(find.text('Rádio'), findsOneWidget);
+      expect(find.text('Audius'), findsOneWidget);
+      expect(find.text('Podcast'), findsOneWidget);
+      expect(find.text('Acervo'), findsOneWidget);
+    },
+  );
 }

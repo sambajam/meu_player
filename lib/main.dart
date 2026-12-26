@@ -1,154 +1,30 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
+import 'package:just_audio_background/just_audio_background.dart';
 
-void main() {
-  runApp(const MeuPlayerApp());
+import 'fontes.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await JustAudioBackground.init(
+    androidNotificationChannelId: 'com.sambajam.meu_player.channel.audio',
+    androidNotificationChannelName: 'Reprodução de áudio',
+    androidNotificationOngoing: true,
+  );
+  runApp(const JamPlayerApp());
 }
 
-const String _radioBrowserUrl =
-    'https://de1.api.radio-browser.info/json/stations/search';
-const String _audiusApiUrl = 'https://api.audius.co/v1';
-const String _audiusAppName = 'MeuPlayer';
+enum FonteMidia { nenhuma, arquivo, radio, audius, podcast, acervo }
 
-enum FonteMidia { nenhuma, arquivo, radio, audius }
-
-class Musica {
-  Musica({required this.caminho, required this.titulo});
-
-  final String caminho;
-  final String titulo;
-
-  factory Musica.doArquivo(String caminho) {
-    final nome = caminho.split(Platform.pathSeparator).last;
-    final ponto = nome.lastIndexOf('.');
-    final titulo = ponto > 0 ? nome.substring(0, ponto) : nome;
-    return Musica(caminho: caminho, titulo: titulo);
-  }
-}
-
-class Estacao {
-  Estacao({
-    required this.nome,
-    required this.url,
-    required this.tags,
-    required this.pais,
-    required this.favicon,
-  });
-
-  final String nome;
-  final String url;
-  final String tags;
-  final String pais;
-  final String favicon;
-}
-
-List<Estacao> parsearEstacoes(String corpo) {
-  final dados = jsonDecode(corpo);
-  if (dados is! List) return [];
-  final estacoes = <Estacao>[];
-  for (final item in dados) {
-    if (item is! Map) continue;
-    final nome = (item['name'] ?? '').toString().trim();
-    final resolvida = (item['url_resolved'] ?? '').toString().trim();
-    final url = resolvida.isNotEmpty
-        ? resolvida
-        : (item['url'] ?? '').toString().trim();
-    if (nome.isEmpty || url.isEmpty) continue;
-    if (!url.startsWith('http')) continue;
-    estacoes.add(
-      Estacao(
-        nome: nome,
-        url: url,
-        tags: (item['tags'] ?? '').toString().trim(),
-        pais: (item['country'] ?? '').toString().trim(),
-        favicon: (item['favicon'] ?? '').toString().trim(),
-      ),
-    );
-  }
-  return estacoes;
-}
-
-class FaixaAudius {
-  FaixaAudius({
-    required this.id,
-    required this.titulo,
-    required this.artista,
-    required this.duracaoSegundos,
-    required this.capa,
-  });
-
-  final String id;
-  final String titulo;
-  final String artista;
-  final int duracaoSegundos;
-  final String capa;
-
-  String get tituloComArtista =>
-      artista.isEmpty ? titulo : '$titulo — $artista';
-
-  Duration get duracao => Duration(seconds: duracaoSegundos);
-}
-
-List<FaixaAudius> parsearFaixasAudius(String corpo) {
-  final dados = jsonDecode(corpo);
-  if (dados is! Map) return [];
-  final lista = dados['data'];
-  if (lista is! List) return [];
-  final faixas = <FaixaAudius>[];
-  for (final item in lista) {
-    if (item is! Map) continue;
-    final id = (item['id'] ?? '').toString().trim();
-    final titulo = (item['title'] ?? '').toString().trim();
-    if (id.isEmpty || titulo.isEmpty) continue;
-    if (item['is_available'] == false) continue;
-    final usuario = item['user'];
-    final artista = usuario is Map
-        ? (usuario['name'] ?? '').toString().trim()
-        : '';
-    final arte = item['artwork'];
-    var capa = '';
-    if (arte is Map) {
-      capa = (arte['480x480'] ?? arte['150x150'] ?? '').toString().trim();
-    }
-    final duracaoBruta = item['duration'];
-    final duracao = duracaoBruta is num
-        ? duracaoBruta.toInt()
-        : int.tryParse('$duracaoBruta') ?? 0;
-    faixas.add(
-      FaixaAudius(
-        id: id,
-        titulo: titulo,
-        artista: artista,
-        duracaoSegundos: duracao < 0 ? 0 : duracao,
-        capa: capa.startsWith('http') ? capa : '',
-      ),
-    );
-  }
-  return faixas;
-}
-
-String urlAudiusStream(String id) =>
-    '$_audiusApiUrl/tracks/$id/stream?app_name=$_audiusAppName';
-
-String formatarDuracao(Duration? duracao) {
-  if (duracao == null || duracao.isNegative) return '0:00';
-  final minutos = duracao.inMinutes;
-  final segundos = duracao.inSeconds.remainder(60);
-  return '$minutos:${segundos.toString().padLeft(2, '0')}';
-}
-
-class MeuPlayerApp extends StatelessWidget {
-  const MeuPlayerApp({super.key});
+class JamPlayerApp extends StatelessWidget {
+  const JamPlayerApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Meu Player',
+      title: 'JamPlayer',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
@@ -176,6 +52,16 @@ class _PlayerPageState extends State<PlayerPage> {
   final List<FaixaAudius> _faixasAudius = [];
   final TextEditingController _buscaController = TextEditingController();
   final TextEditingController _buscaAudiusController = TextEditingController();
+  final TextEditingController _buscaPodcastController = TextEditingController();
+  final TextEditingController _buscaAcervoController = TextEditingController();
+
+  final List<Podcast> _podcasts = [];
+  Podcast? _podcastAberto;
+  final List<EpisodioPodcast> _episodios = [];
+
+  final List<ItemAcervo> _itensAcervo = [];
+  ItemAcervo? _itemAcervoAberto;
+  final List<FaixaAcervo> _faixasAcervo = [];
 
   int _aba = 0;
   FonteMidia _fonte = FonteMidia.nenhuma;
@@ -186,14 +72,24 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _buscouEstacoes = false;
   bool _carregandoAudius = false;
   bool _buscouAudius = false;
+  bool _carregandoPodcasts = false;
+  bool _buscouPodcasts = false;
+  bool _carregandoEpisodios = false;
+  bool _carregandoAcervo = false;
+  bool _buscouAcervo = false;
+  bool _carregandoFaixas = false;
   String? _erro;
 
   bool get _aoVivo => _fonte == FonteMidia.radio;
+
+  static const _cabecalhos = {'User-Agent': userAgentApp};
 
   @override
   void dispose() {
     _buscaController.dispose();
     _buscaAudiusController.dispose();
+    _buscaPodcastController.dispose();
+    _buscaAcervoController.dispose();
     _player.dispose();
     super.dispose();
   }
@@ -202,6 +98,9 @@ class _PlayerPageState extends State<PlayerPage> {
     if (!mounted) return;
     setState(() => _erro = mensagem);
   }
+
+  Uri? _uriCapa(String capa) =>
+      capa.startsWith('http') ? Uri.tryParse(capa) : null;
 
   Future<void> _adicionarMusicas() async {
     try {
@@ -220,57 +119,123 @@ class _PlayerPageState extends State<PlayerPage> {
     }
   }
 
-  Future<void> _tocarMusica(int indice) async {
-    final musica = _musicas[indice];
+  Future<void> _tocar({
+    required AudioSource source,
+    required FonteMidia fonte,
+    required String titulo,
+    required int? indice,
+    String? urlEstacao,
+    String? nomeParaErro,
+  }) async {
     try {
-      await _player.setFilePath(musica.caminho);
+      await _player.setAudioSource(source);
       if (!mounted) return;
       setState(() {
-        _fonte = FonteMidia.arquivo;
+        _fonte = fonte;
         _indiceAtual = indice;
-        _tituloAtual = musica.titulo;
-        _urlEstacaoAtual = null;
+        _tituloAtual = titulo;
+        _urlEstacaoAtual = urlEstacao;
         _erro = null;
       });
       await _player.play();
     } catch (e) {
-      _mostrarErro('Não foi possível tocar "${musica.titulo}": $e');
+      _mostrarErro('Não foi possível tocar "${nomeParaErro ?? titulo}": $e');
     }
   }
 
+  Future<void> _tocarMusica(int indice) async {
+    final musica = _musicas[indice];
+    await _tocar(
+      source: AudioSource.file(
+        musica.caminho,
+        tag: MediaItem(
+          id: 'arquivo:${musica.caminho}',
+          album: 'Arquivos',
+          title: musica.titulo,
+        ),
+      ),
+      fonte: FonteMidia.arquivo,
+      titulo: musica.titulo,
+      indice: indice,
+    );
+  }
+
   Future<void> _tocarEstacao(Estacao estacao) async {
-    try {
-      await _player.setUrl(estacao.url);
-      if (!mounted) return;
-      setState(() {
-        _fonte = FonteMidia.radio;
-        _indiceAtual = null;
-        _tituloAtual = estacao.nome;
-        _urlEstacaoAtual = estacao.url;
-        _erro = null;
-      });
-      await _player.play();
-    } catch (e) {
-      _mostrarErro('Não foi possível tocar "${estacao.nome}": $e');
-    }
+    await _tocar(
+      source: AudioSource.uri(
+        Uri.parse(estacao.url),
+        tag: MediaItem(
+          id: 'radio:${estacao.url}',
+          album: 'Rádio',
+          title: estacao.nome,
+          artist: 'Transmissão ao vivo',
+        ),
+      ),
+      fonte: FonteMidia.radio,
+      titulo: estacao.nome,
+      indice: null,
+      urlEstacao: estacao.url,
+    );
   }
 
   Future<void> _tocarFaixaAudius(int indice) async {
     final faixa = _faixasAudius[indice];
-    try {
-      await _player.setUrl(urlAudiusStream(faixa.id));
-      if (!mounted) return;
-      setState(() {
-        _fonte = FonteMidia.audius;
-        _indiceAtual = indice;
-        _tituloAtual = faixa.tituloComArtista;
-        _urlEstacaoAtual = null;
-        _erro = null;
-      });
-      await _player.play();
-    } catch (e) {
-      _mostrarErro('Não foi possível tocar "${faixa.titulo}": $e');
-    }
+    await _tocar(
+      source: AudioSource.uri(
+        Uri.parse(urlAudiusStream(faixa.id)),
+        tag: MediaItem(
+          id: 'audius:${faixa.id}',
+          album: 'Audius',
+          title: faixa.titulo,
+          artist: faixa.artista,
+          artUri: _uriCapa(faixa.capa),
+        ),
+      ),
+      fonte: FonteMidia.audius,
+      titulo: faixa.tituloComArtista,
+      indice: indice,
+      nomeParaErro: faixa.titulo,
+    );
+  }
+
+  Future<void> _tocarEpisodio(int indice) async {
+    final episodio = _episodios[indice];
+    final podcast = _podcastAberto;
+    await _tocar(
+      source: AudioSource.uri(
+        Uri.parse(episodio.url),
+        tag: MediaItem(
+          id: 'podcast:${episodio.url}',
+          album: podcast?.titulo ?? 'Podcast',
+          title: episodio.titulo,
+          artist: podcast?.artista ?? '',
+          artUri: _uriCapa(episodio.capa),
+        ),
+      ),
+      fonte: FonteMidia.podcast,
+      titulo: episodio.titulo,
+      indice: indice,
+    );
+  }
+
+  Future<void> _tocarFaixaAcervo(int indice) async {
+    final faixa = _faixasAcervo[indice];
+    final item = _itemAcervoAberto;
+    await _tocar(
+      source: AudioSource.uri(
+        Uri.parse(faixa.url),
+        tag: MediaItem(
+          id: 'acervo:${faixa.idItem}/${faixa.nomeArquivo}',
+          album: item?.titulo ?? 'Internet Archive',
+          title: faixa.titulo,
+          artist: faixa.artista.isNotEmpty ? faixa.artista : item?.criador,
+          artUri: _uriCapa(item?.capa ?? ''),
+        ),
+      ),
+      fonte: FonteMidia.acervo,
+      titulo: faixa.titulo,
+      indice: indice,
+    );
   }
 
   Future<void> _alternarReproducao() async {
@@ -282,26 +247,66 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   Future<void> _paraAnterior() async {
-    if (_fonte == FonteMidia.arquivo && _musicas.isNotEmpty) {
-      final atual = _indiceAtual ?? 0;
-      final anterior = atual > 0 ? atual - 1 : _musicas.length - 1;
-      await _tocarMusica(anterior);
-    } else if (_fonte == FonteMidia.audius && _faixasAudius.isNotEmpty) {
-      final atual = _indiceAtual ?? 0;
-      final anterior = atual > 0 ? atual - 1 : _faixasAudius.length - 1;
-      await _tocarFaixaAudius(anterior);
+    switch (_fonte) {
+      case FonteMidia.arquivo:
+        if (_musicas.isNotEmpty) {
+          final atual = _indiceAtual ?? 0;
+          await _tocarMusica(atual > 0 ? atual - 1 : _musicas.length - 1);
+        }
+      case FonteMidia.audius:
+        if (_faixasAudius.isNotEmpty) {
+          final atual = _indiceAtual ?? 0;
+          await _tocarFaixaAudius(
+            atual > 0 ? atual - 1 : _faixasAudius.length - 1,
+          );
+        }
+      case FonteMidia.podcast:
+        if (_episodios.isNotEmpty) {
+          final atual = _indiceAtual ?? 0;
+          await _tocarEpisodio(atual > 0 ? atual - 1 : _episodios.length - 1);
+        }
+      case FonteMidia.acervo:
+        if (_faixasAcervo.isNotEmpty) {
+          final atual = _indiceAtual ?? 0;
+          await _tocarFaixaAcervo(
+            atual > 0 ? atual - 1 : _faixasAcervo.length - 1,
+          );
+        }
+      case FonteMidia.radio:
+      case FonteMidia.nenhuma:
+        break;
     }
   }
 
   Future<void> _paraProxima() async {
-    if (_fonte == FonteMidia.arquivo && _musicas.isNotEmpty) {
-      final atual = _indiceAtual ?? _musicas.length - 1;
-      final proxima = atual < _musicas.length - 1 ? atual + 1 : 0;
-      await _tocarMusica(proxima);
-    } else if (_fonte == FonteMidia.audius && _faixasAudius.isNotEmpty) {
-      final atual = _indiceAtual ?? _faixasAudius.length - 1;
-      final proxima = atual < _faixasAudius.length - 1 ? atual + 1 : 0;
-      await _tocarFaixaAudius(proxima);
+    switch (_fonte) {
+      case FonteMidia.arquivo:
+        if (_musicas.isNotEmpty) {
+          final atual = _indiceAtual ?? _musicas.length - 1;
+          await _tocarMusica(atual < _musicas.length - 1 ? atual + 1 : 0);
+        }
+      case FonteMidia.audius:
+        if (_faixasAudius.isNotEmpty) {
+          final atual = _indiceAtual ?? _faixasAudius.length - 1;
+          await _tocarFaixaAudius(
+            atual < _faixasAudius.length - 1 ? atual + 1 : 0,
+          );
+        }
+      case FonteMidia.podcast:
+        if (_episodios.isNotEmpty) {
+          final atual = _indiceAtual ?? _episodios.length - 1;
+          await _tocarEpisodio(atual < _episodios.length - 1 ? atual + 1 : 0);
+        }
+      case FonteMidia.acervo:
+        if (_faixasAcervo.isNotEmpty) {
+          final atual = _indiceAtual ?? _faixasAcervo.length - 1;
+          await _tocarFaixaAcervo(
+            atual < _faixasAcervo.length - 1 ? atual + 1 : 0,
+          );
+        }
+      case FonteMidia.radio:
+      case FonteMidia.nenhuma:
+        break;
     }
   }
 
@@ -320,12 +325,9 @@ class _PlayerPageState extends State<PlayerPage> {
       final termo = busca.trim();
       if (termo.isNotEmpty) parametros['name'] = termo;
       final uri = Uri.parse(
-        _radioBrowserUrl,
+        radioBrowserUrl,
       ).replace(queryParameters: parametros);
-      final resposta = await http.get(
-        uri,
-        headers: {'User-Agent': 'MeuPlayer/1.0'},
-      );
+      final resposta = await http.get(uri, headers: _cabecalhos);
       if (!mounted) return;
       if (resposta.statusCode != 200) {
         setState(() {
@@ -366,18 +368,18 @@ class _PlayerPageState extends State<PlayerPage> {
       final Uri uri;
       if (termo.isEmpty) {
         uri = Uri.parse(
-          '$_audiusApiUrl/tracks/trending',
-        ).replace(queryParameters: {'app_name': _audiusAppName, 'limit': '30'});
+          '$audiusApiUrl/tracks/trending',
+        ).replace(queryParameters: {'app_name': audiusAppName, 'limit': '30'});
       } else {
-        uri = Uri.parse('$_audiusApiUrl/tracks/search').replace(
+        uri = Uri.parse('$audiusApiUrl/tracks/search').replace(
           queryParameters: {
             'query': termo,
-            'app_name': _audiusAppName,
+            'app_name': audiusAppName,
             'limit': '30',
           },
         );
       }
-      final resposta = await http.get(uri);
+      final resposta = await http.get(uri, headers: _cabecalhos);
       if (!mounted) return;
       if (resposta.statusCode != 200) {
         setState(() {
@@ -410,13 +412,194 @@ class _PlayerPageState extends State<PlayerPage> {
     }
   }
 
-  void _buscarEstacoes() {
-    _carregarEstacoes(_buscaController.text);
+  Future<void> _carregarPodcasts(String busca) async {
+    final termo = busca.trim().isEmpty ? 'podcast' : busca.trim();
+    setState(() {
+      _carregandoPodcasts = true;
+      _podcastAberto = null;
+      _erro = null;
+    });
+    try {
+      final uri = Uri.parse(itunesSearchUrl).replace(
+        queryParameters: {
+          'media': 'podcast',
+          'entity': 'podcast',
+          'term': termo,
+          'limit': '30',
+        },
+      );
+      final resposta = await http.get(uri, headers: _cabecalhos);
+      if (!mounted) return;
+      if (resposta.statusCode != 200) {
+        setState(() {
+          _carregandoPodcasts = false;
+          _buscouPodcasts = true;
+          _erro = 'A busca de podcasts falhou (código ${resposta.statusCode}).';
+        });
+        return;
+      }
+      final podcasts = parsearPodcasts(resposta.body);
+      setState(() {
+        _podcasts
+          ..clear()
+          ..addAll(podcasts);
+        _carregandoPodcasts = false;
+        _buscouPodcasts = true;
+        if (podcasts.isEmpty) {
+          _erro = 'Nenhum podcast encontrado para "$termo".';
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _carregandoPodcasts = false;
+        _buscouPodcasts = true;
+        _erro = 'Sem conexão com a busca de podcasts: $e';
+      });
+    }
   }
 
-  void _buscarAudius() {
-    _carregarAudius(_buscaAudiusController.text);
+  Future<void> _abrirPodcast(Podcast podcast) async {
+    setState(() {
+      _podcastAberto = podcast;
+      _episodios.clear();
+      _carregandoEpisodios = true;
+      _erro = null;
+    });
+    try {
+      final resposta = await http.get(
+        Uri.parse(podcast.feedUrl),
+        headers: _cabecalhos,
+      );
+      if (!mounted || _podcastAberto?.feedUrl != podcast.feedUrl) return;
+      if (resposta.statusCode != 200) {
+        setState(() {
+          _carregandoEpisodios = false;
+          _erro = 'O feed do podcast falhou (código ${resposta.statusCode}).';
+        });
+        return;
+      }
+      final episodios = parsearEpisodiosRss(
+        resposta.body,
+        capaPadrao: podcast.capa,
+      );
+      setState(() {
+        _episodios
+          ..clear()
+          ..addAll(episodios);
+        _carregandoEpisodios = false;
+        if (episodios.isEmpty) {
+          _erro = 'Nenhum episódio encontrado neste podcast.';
+        }
+      });
+    } catch (e) {
+      if (!mounted || _podcastAberto?.feedUrl != podcast.feedUrl) return;
+      setState(() {
+        _carregandoEpisodios = false;
+        _erro = 'Não foi possível carregar os episódios: $e';
+      });
+    }
   }
+
+  Future<void> _carregarAcervo(String busca) async {
+    final termo = busca.trim().replaceAll('"', ' ');
+    final consulta = termo.isEmpty
+        ? 'mediatype:audio AND subject:music'
+        : 'mediatype:audio AND (title:"$termo" OR creator:"$termo" OR subject:"$termo")';
+    setState(() {
+      _carregandoAcervo = true;
+      _itemAcervoAberto = null;
+      _erro = null;
+    });
+    try {
+      final uri = Uri.parse(archiveSearchUrl).replace(
+        queryParameters: {
+          'q': consulta,
+          'fl[]': ['identifier', 'title', 'creator'],
+          'sort[]': 'downloads desc',
+          'rows': '30',
+          'output': 'json',
+        },
+      );
+      final resposta = await http.get(uri, headers: _cabecalhos);
+      if (!mounted) return;
+      if (resposta.statusCode != 200) {
+        setState(() {
+          _carregandoAcervo = false;
+          _buscouAcervo = true;
+          _erro = 'A busca do Acervo falhou (código ${resposta.statusCode}).';
+        });
+        return;
+      }
+      final itens = parsearItensAcervo(resposta.body);
+      setState(() {
+        _itensAcervo
+          ..clear()
+          ..addAll(itens);
+        _carregandoAcervo = false;
+        _buscouAcervo = true;
+        if (itens.isEmpty) {
+          _erro = termo.isEmpty
+              ? 'Nenhum áudio em destaque no Acervo.'
+              : 'Nenhum áudio encontrado para "$termo" no Acervo.';
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _carregandoAcervo = false;
+        _buscouAcervo = true;
+        _erro = 'Sem conexão com o Acervo: $e';
+      });
+    }
+  }
+
+  Future<void> _abrirItemAcervo(ItemAcervo item) async {
+    setState(() {
+      _itemAcervoAberto = item;
+      _faixasAcervo.clear();
+      _carregandoFaixas = true;
+      _erro = null;
+    });
+    try {
+      final resposta = await http.get(
+        Uri.parse('$archiveMetadataUrl/${Uri.encodeComponent(item.id)}'),
+        headers: _cabecalhos,
+      );
+      if (!mounted || _itemAcervoAberto?.id != item.id) return;
+      if (resposta.statusCode != 200) {
+        setState(() {
+          _carregandoFaixas = false;
+          _erro = 'Os dados do item falharam (código ${resposta.statusCode}).';
+        });
+        return;
+      }
+      final faixas = parsearFaixasAcervo(resposta.body, idItem: item.id);
+      setState(() {
+        _faixasAcervo
+          ..clear()
+          ..addAll(faixas);
+        _carregandoFaixas = false;
+        if (faixas.isEmpty) {
+          _erro = 'Nenhuma faixa MP3 encontrada neste item.';
+        }
+      });
+    } catch (e) {
+      if (!mounted || _itemAcervoAberto?.id != item.id) return;
+      setState(() {
+        _carregandoFaixas = false;
+        _erro = 'Não foi possível carregar as faixas: $e';
+      });
+    }
+  }
+
+  void _buscarEstacoes() => _carregarEstacoes(_buscaController.text);
+
+  void _buscarAudius() => _carregarAudius(_buscaAudiusController.text);
+
+  void _buscarPodcasts() => _carregarPodcasts(_buscaPodcastController.text);
+
+  void _buscarAcervo() => _carregarAcervo(_buscaAcervoController.text);
 
   void _selecionarAba(int indice) {
     setState(() => _aba = indice);
@@ -426,6 +609,12 @@ class _PlayerPageState extends State<PlayerPage> {
     if (indice == 2 && !_buscouAudius && !_carregandoAudius) {
       _carregarAudius('');
     }
+    if (indice == 3 && !_buscouPodcasts && !_carregandoPodcasts) {
+      _carregarPodcasts('');
+    }
+    if (indice == 4 && !_buscouAcervo && !_carregandoAcervo) {
+      _carregarAcervo('');
+    }
   }
 
   @override
@@ -433,7 +622,7 @@ class _PlayerPageState extends State<PlayerPage> {
     final temFaixa = _tituloAtual != null;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Meu Player'),
+        title: const Text('JamPlayer'),
         actions: [
           if (_aba == 0)
             IconButton(
@@ -480,6 +669,16 @@ class _PlayerPageState extends State<PlayerPage> {
             selectedIcon: Icon(Icons.cloud),
             label: 'Audius',
           ),
+          NavigationDestination(
+            icon: Icon(Icons.podcasts_outlined),
+            selectedIcon: Icon(Icons.podcasts),
+            label: 'Podcast',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.public_outlined),
+            selectedIcon: Icon(Icons.public),
+            label: 'Acervo',
+          ),
         ],
       ),
     );
@@ -491,8 +690,12 @@ class _PlayerPageState extends State<PlayerPage> {
         return _abaArquivos();
       case 1:
         return _abaRadio();
-      default:
+      case 2:
         return _abaAudius();
+      case 3:
+        return _abaPodcasts();
+      default:
+        return _abaAcervo();
     }
   }
 
@@ -538,49 +741,102 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
+  Widget _barraBusca({
+    required TextEditingController controller,
+    required String label,
+    required String hint,
+    required VoidCallback onBuscar,
+    required bool carregando,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: controller,
+              textInputAction: TextInputAction.search,
+              onSubmitted: (_) => onBuscar(),
+              decoration: InputDecoration(
+                labelText: label,
+                hintText: hint,
+                prefixIcon: const Icon(Icons.search),
+                border: const OutlineInputBorder(),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          FilledButton(
+            onPressed: carregando ? null : onBuscar,
+            child: const Text('Buscar'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _listaVazia(String texto) {
+    return Expanded(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(texto, textAlign: TextAlign.center),
+        ),
+      ),
+    );
+  }
+
+  Widget _capa(String url, IconData icone, {bool selecionada = false}) {
+    final alternativo = Icon(selecionada ? Icons.graphic_eq : icone);
+    if (url.isEmpty) return alternativo;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(4),
+      child: Image.network(
+        url,
+        width: 48,
+        height: 48,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) =>
+            SizedBox(width: 48, height: 48, child: Center(child: alternativo)),
+      ),
+    );
+  }
+
+  Widget _cabecalhoVoltar({
+    required String titulo,
+    String? subtitulo,
+    required VoidCallback onVoltar,
+  }) {
+    return ListTile(
+      leading: IconButton(
+        tooltip: 'Voltar',
+        icon: const Icon(Icons.arrow_back),
+        onPressed: onVoltar,
+      ),
+      title: Text(titulo, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: subtitulo == null || subtitulo.isEmpty
+          ? null
+          : Text(subtitulo, maxLines: 1, overflow: TextOverflow.ellipsis),
+    );
+  }
+
   Widget _abaRadio() {
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _buscaController,
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => _buscarEstacoes(),
-                  decoration: const InputDecoration(
-                    labelText: 'Buscar estação',
-                    hintText: 'Ex.: jazz, rock, notícias',
-                    prefixIcon: Icon(Icons.search),
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton(
-                onPressed: _carregandoEstacoes ? null : _buscarEstacoes,
-                child: const Text('Buscar'),
-              ),
-            ],
-          ),
+        _barraBusca(
+          controller: _buscaController,
+          label: 'Buscar estação',
+          hint: 'Ex.: jazz, rock, notícias',
+          onBuscar: _buscarEstacoes,
+          carregando: _carregandoEstacoes,
         ),
         if (_carregandoEstacoes)
           const Expanded(child: Center(child: CircularProgressIndicator()))
         else if (_estacoes.isEmpty)
-          Expanded(
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  _buscouEstacoes
-                      ? 'Nenhuma estação para mostrar.'
-                      : 'Estações populares aparecem aqui.',
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            ),
+          _listaVazia(
+            _buscouEstacoes
+                ? 'Nenhuma estação para mostrar.'
+                : 'Estações populares aparecem aqui.',
           )
         else
           Expanded(
@@ -623,46 +879,20 @@ class _PlayerPageState extends State<PlayerPage> {
   Widget _abaAudius() {
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _buscaAudiusController,
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => _buscarAudius(),
-                  decoration: const InputDecoration(
-                    labelText: 'Buscar música',
-                    hintText: 'Ex.: lofi, eletrônica, rock',
-                    prefixIcon: Icon(Icons.search),
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton(
-                onPressed: _carregandoAudius ? null : _buscarAudius,
-                child: const Text('Buscar'),
-              ),
-            ],
-          ),
+        _barraBusca(
+          controller: _buscaAudiusController,
+          label: 'Buscar música',
+          hint: 'Ex.: lofi, eletrônica, rock',
+          onBuscar: _buscarAudius,
+          carregando: _carregandoAudius,
         ),
         if (_carregandoAudius)
           const Expanded(child: Center(child: CircularProgressIndicator()))
         else if (_faixasAudius.isEmpty)
-          Expanded(
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  _buscouAudius
-                      ? 'Nenhuma música para mostrar.'
-                      : 'Músicas em destaque do Audius aparecem aqui.',
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            ),
+          _listaVazia(
+            _buscouAudius
+                ? 'Nenhuma música para mostrar.'
+                : 'Músicas em destaque do Audius aparecem aqui.',
           )
         else
           Expanded(
@@ -678,7 +908,11 @@ class _PlayerPageState extends State<PlayerPage> {
                 ].join(' • ');
                 return ListTile(
                   selected: selecionada,
-                  leading: _capaFaixa(faixa, selecionada),
+                  leading: _capa(
+                    faixa.capa,
+                    Icons.music_note,
+                    selecionada: selecionada,
+                  ),
                   title: Text(
                     faixa.titulo,
                     maxLines: 1,
@@ -700,19 +934,201 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
-  Widget _capaFaixa(FaixaAudius faixa, bool selecionada) {
-    final icone = Icon(selecionada ? Icons.graphic_eq : Icons.music_note);
-    if (faixa.capa.isEmpty) return icone;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(4),
-      child: Image.network(
-        faixa.capa,
-        width: 48,
-        height: 48,
-        fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) =>
-            SizedBox(width: 48, height: 48, child: Center(child: icone)),
-      ),
+  Widget _abaPodcasts() {
+    final podcast = _podcastAberto;
+    if (podcast != null) {
+      return Column(
+        children: [
+          _cabecalhoVoltar(
+            titulo: podcast.titulo,
+            subtitulo: podcast.artista,
+            onVoltar: () => setState(() {
+              _podcastAberto = null;
+              _erro = null;
+            }),
+          ),
+          if (_carregandoEpisodios)
+            const Expanded(child: Center(child: CircularProgressIndicator()))
+          else if (_episodios.isEmpty)
+            _listaVazia('Nenhum episódio para mostrar.')
+          else
+            Expanded(
+              child: ListView.builder(
+                itemCount: _episodios.length,
+                itemBuilder: (context, i) {
+                  final episodio = _episodios[i];
+                  final selecionada =
+                      _fonte == FonteMidia.podcast && i == _indiceAtual;
+                  final detalhes = episodio.duracaoSegundos > 0
+                      ? formatarDuracao(episodio.duracao)
+                      : '';
+                  return ListTile(
+                    selected: selecionada,
+                    leading: Icon(
+                      selecionada
+                          ? Icons.graphic_eq
+                          : Icons.play_circle_outline,
+                    ),
+                    title: Text(
+                      episodio.titulo,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: detalhes.isEmpty ? null : Text(detalhes),
+                    onTap: () => _tocarEpisodio(i),
+                  );
+                },
+              ),
+            ),
+        ],
+      );
+    }
+    return Column(
+      children: [
+        _barraBusca(
+          controller: _buscaPodcastController,
+          label: 'Buscar podcast',
+          hint: 'Ex.: história, notícias, ciência',
+          onBuscar: _buscarPodcasts,
+          carregando: _carregandoPodcasts,
+        ),
+        if (_carregandoPodcasts)
+          const Expanded(child: Center(child: CircularProgressIndicator()))
+        else if (_podcasts.isEmpty)
+          _listaVazia(
+            _buscouPodcasts
+                ? 'Nenhum podcast para mostrar.'
+                : 'Podcasts em destaque aparecem aqui.',
+          )
+        else
+          Expanded(
+            child: ListView.builder(
+              itemCount: _podcasts.length,
+              itemBuilder: (context, i) {
+                final podcast = _podcasts[i];
+                return ListTile(
+                  leading: _capa(podcast.capa, Icons.podcasts),
+                  title: Text(
+                    podcast.titulo,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: podcast.artista.isEmpty
+                      ? null
+                      : Text(
+                          podcast.artista,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                  onTap: () => _abrirPodcast(podcast),
+                );
+              },
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _abaAcervo() {
+    final item = _itemAcervoAberto;
+    if (item != null) {
+      return Column(
+        children: [
+          _cabecalhoVoltar(
+            titulo: item.titulo,
+            subtitulo: item.criador,
+            onVoltar: () => setState(() {
+              _itemAcervoAberto = null;
+              _erro = null;
+            }),
+          ),
+          if (_carregandoFaixas)
+            const Expanded(child: Center(child: CircularProgressIndicator()))
+          else if (_faixasAcervo.isEmpty)
+            _listaVazia('Nenhuma faixa para mostrar.')
+          else
+            Expanded(
+              child: ListView.builder(
+                itemCount: _faixasAcervo.length,
+                itemBuilder: (context, i) {
+                  final faixa = _faixasAcervo[i];
+                  final selecionada =
+                      _fonte == FonteMidia.acervo && i == _indiceAtual;
+                  final detalhes = [
+                    if (faixa.artista.isNotEmpty) faixa.artista,
+                    if (faixa.duracaoSegundos > 0)
+                      formatarDuracao(faixa.duracao),
+                  ].join(' • ');
+                  return ListTile(
+                    selected: selecionada,
+                    leading: Icon(
+                      selecionada
+                          ? Icons.graphic_eq
+                          : Icons.music_note_outlined,
+                    ),
+                    title: Text(
+                      faixa.titulo,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: detalhes.isEmpty
+                        ? null
+                        : Text(
+                            detalhes,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                    onTap: () => _tocarFaixaAcervo(i),
+                  );
+                },
+              ),
+            ),
+        ],
+      );
+    }
+    return Column(
+      children: [
+        _barraBusca(
+          controller: _buscaAcervoController,
+          label: 'Buscar no Acervo',
+          hint: 'Ex.: jazz, blues, rock',
+          onBuscar: _buscarAcervo,
+          carregando: _carregandoAcervo,
+        ),
+        if (_carregandoAcervo)
+          const Expanded(child: Center(child: CircularProgressIndicator()))
+        else if (_itensAcervo.isEmpty)
+          _listaVazia(
+            _buscouAcervo
+                ? 'Nenhum áudio para mostrar.'
+                : 'Músicas em destaque do Internet Archive aparecem aqui.',
+          )
+        else
+          Expanded(
+            child: ListView.builder(
+              itemCount: _itensAcervo.length,
+              itemBuilder: (context, i) {
+                final item = _itensAcervo[i];
+                return ListTile(
+                  leading: _capa(item.capa, Icons.album_outlined),
+                  title: Text(
+                    item.titulo,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: item.criador.isEmpty
+                      ? null
+                      : Text(
+                          item.criador,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                  onTap: () => _abrirItemAcervo(item),
+                );
+              },
+            ),
+          ),
+      ],
     );
   }
 
