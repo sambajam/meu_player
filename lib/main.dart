@@ -16,7 +16,7 @@ Future<void> main() async {
   runApp(const JamPlayerApp());
 }
 
-enum FonteMidia { nenhuma, arquivo, radio, audius, podcast, acervo }
+enum FonteMidia { nenhuma, arquivo, radio, audius, jiosaavn, podcast, acervo }
 
 class JamPlayerApp extends StatelessWidget {
   const JamPlayerApp({super.key});
@@ -50,8 +50,11 @@ class _PlayerPageState extends State<PlayerPage> {
   final List<Musica> _musicas = [];
   final List<Estacao> _estacoes = [];
   final List<FaixaAudius> _faixasAudius = [];
+  final List<FaixaJioSaavn> _faixasJioSaavn = [];
   final TextEditingController _buscaController = TextEditingController();
   final TextEditingController _buscaAudiusController = TextEditingController();
+  final TextEditingController _buscaJioSaavnController =
+      TextEditingController();
   final TextEditingController _buscaPodcastController = TextEditingController();
   final TextEditingController _buscaAcervoController = TextEditingController();
 
@@ -72,6 +75,8 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _buscouEstacoes = false;
   bool _carregandoAudius = false;
   bool _buscouAudius = false;
+  bool _carregandoJioSaavn = false;
+  bool _buscouJioSaavn = false;
   bool _carregandoPodcasts = false;
   bool _buscouPodcasts = false;
   bool _carregandoEpisodios = false;
@@ -88,6 +93,7 @@ class _PlayerPageState extends State<PlayerPage> {
   void dispose() {
     _buscaController.dispose();
     _buscaAudiusController.dispose();
+    _buscaJioSaavnController.dispose();
     _buscaPodcastController.dispose();
     _buscaAcervoController.dispose();
     _player.dispose();
@@ -198,6 +204,26 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
+  Future<void> _tocarFaixaJioSaavn(int indice) async {
+    final faixa = _faixasJioSaavn[indice];
+    await _tocar(
+      source: AudioSource.uri(
+        Uri.parse(faixa.url),
+        tag: MediaItem(
+          id: 'jiosaavn:${faixa.id}',
+          album: 'JioSaavn',
+          title: faixa.titulo,
+          artist: faixa.artista,
+          artUri: _uriCapa(faixa.capa),
+        ),
+      ),
+      fonte: FonteMidia.jiosaavn,
+      titulo: faixa.tituloComArtista,
+      indice: indice,
+      nomeParaErro: faixa.titulo,
+    );
+  }
+
   Future<void> _tocarEpisodio(int indice) async {
     final episodio = _episodios[indice];
     final podcast = _podcastAberto;
@@ -260,6 +286,13 @@ class _PlayerPageState extends State<PlayerPage> {
             atual > 0 ? atual - 1 : _faixasAudius.length - 1,
           );
         }
+      case FonteMidia.jiosaavn:
+        if (_faixasJioSaavn.isNotEmpty) {
+          final atual = _indiceAtual ?? 0;
+          await _tocarFaixaJioSaavn(
+            atual > 0 ? atual - 1 : _faixasJioSaavn.length - 1,
+          );
+        }
       case FonteMidia.podcast:
         if (_episodios.isNotEmpty) {
           final atual = _indiceAtual ?? 0;
@@ -290,6 +323,13 @@ class _PlayerPageState extends State<PlayerPage> {
           final atual = _indiceAtual ?? _faixasAudius.length - 1;
           await _tocarFaixaAudius(
             atual < _faixasAudius.length - 1 ? atual + 1 : 0,
+          );
+        }
+      case FonteMidia.jiosaavn:
+        if (_faixasJioSaavn.isNotEmpty) {
+          final atual = _indiceAtual ?? _faixasJioSaavn.length - 1;
+          await _tocarFaixaJioSaavn(
+            atual < _faixasJioSaavn.length - 1 ? atual + 1 : 0,
           );
         }
       case FonteMidia.podcast:
@@ -408,6 +448,49 @@ class _PlayerPageState extends State<PlayerPage> {
         _carregandoAudius = false;
         _buscouAudius = true;
         _erro = 'Sem conexão com o Audius: $e';
+      });
+    }
+  }
+
+  Future<void> _carregarJioSaavn(String busca) async {
+    final termo = busca.trim().isEmpty ? jioSaavnTermoDestaque : busca.trim();
+    setState(() {
+      _carregandoJioSaavn = true;
+      _erro = null;
+    });
+    try {
+      final uri = Uri.parse(
+        jioSaavnBuscaUrl,
+      ).replace(queryParameters: {'query': termo, 'limit': '30'});
+      final resposta = await http.get(uri, headers: _cabecalhos);
+      if (!mounted) return;
+      if (resposta.statusCode != 200) {
+        setState(() {
+          _carregandoJioSaavn = false;
+          _buscouJioSaavn = true;
+          _erro = 'A busca do JioSaavn falhou (código ${resposta.statusCode}).';
+        });
+        return;
+      }
+      final faixas = parsearFaixasJioSaavn(resposta.body);
+      setState(() {
+        _faixasJioSaavn
+          ..clear()
+          ..addAll(faixas);
+        _carregandoJioSaavn = false;
+        _buscouJioSaavn = true;
+        if (faixas.isEmpty) {
+          _erro = busca.trim().isEmpty
+              ? 'Nenhuma música em destaque no JioSaavn.'
+              : 'Nenhuma música encontrada para "${busca.trim()}" no JioSaavn.';
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _carregandoJioSaavn = false;
+        _buscouJioSaavn = true;
+        _erro = 'Sem conexão com o JioSaavn: $e';
       });
     }
   }
@@ -597,6 +680,8 @@ class _PlayerPageState extends State<PlayerPage> {
 
   void _buscarAudius() => _carregarAudius(_buscaAudiusController.text);
 
+  void _buscarJioSaavn() => _carregarJioSaavn(_buscaJioSaavnController.text);
+
   void _buscarPodcasts() => _carregarPodcasts(_buscaPodcastController.text);
 
   void _buscarAcervo() => _carregarAcervo(_buscaAcervoController.text);
@@ -609,10 +694,13 @@ class _PlayerPageState extends State<PlayerPage> {
     if (indice == 2 && !_buscouAudius && !_carregandoAudius) {
       _carregarAudius('');
     }
-    if (indice == 3 && !_buscouPodcasts && !_carregandoPodcasts) {
+    if (indice == 3 && !_buscouJioSaavn && !_carregandoJioSaavn) {
+      _carregarJioSaavn('');
+    }
+    if (indice == 4 && !_buscouPodcasts && !_carregandoPodcasts) {
       _carregarPodcasts('');
     }
-    if (indice == 4 && !_buscouAcervo && !_carregandoAcervo) {
+    if (indice == 5 && !_buscouAcervo && !_carregandoAcervo) {
       _carregarAcervo('');
     }
   }
@@ -622,11 +710,20 @@ class _PlayerPageState extends State<PlayerPage> {
     final temFaixa = _tituloAtual != null;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('JamPlayer'),
+        toolbarHeight: 40,
+        titleSpacing: 12,
+        title: const Text(
+          'JamPlayer',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        ),
         actions: [
           if (_aba == 0)
             IconButton(
               tooltip: 'Adicionar músicas',
+              iconSize: 22,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 40, height: 36),
+              visualDensity: VisualDensity.compact,
               icon: const Icon(Icons.library_music_outlined),
               onPressed: _adicionarMusicas,
             ),
@@ -637,7 +734,7 @@ class _PlayerPageState extends State<PlayerPage> {
           if (_erro != null)
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
               color: Theme.of(context).colorScheme.errorContainer,
               child: Text(
                 _erro!,
@@ -651,6 +748,9 @@ class _PlayerPageState extends State<PlayerPage> {
         ],
       ),
       bottomNavigationBar: NavigationBar(
+        height: 64,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        labelTextStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 11)),
         selectedIndex: _aba,
         onDestinationSelected: _selecionarAba,
         destinations: const [
@@ -668,6 +768,11 @@ class _PlayerPageState extends State<PlayerPage> {
             icon: Icon(Icons.cloud_outlined),
             selectedIcon: Icon(Icons.cloud),
             label: 'Audius',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.library_music_outlined),
+            selectedIcon: Icon(Icons.library_music),
+            label: 'JioSaavn',
           ),
           NavigationDestination(
             icon: Icon(Icons.podcasts_outlined),
@@ -693,6 +798,8 @@ class _PlayerPageState extends State<PlayerPage> {
       case 2:
         return _abaAudius();
       case 3:
+        return _abaJioSaavn();
+      case 4:
         return _abaPodcasts();
       default:
         return _abaAcervo();
@@ -749,7 +856,7 @@ class _PlayerPageState extends State<PlayerPage> {
     required bool carregando,
   }) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
       child: Row(
         children: [
           Expanded(
@@ -757,16 +864,32 @@ class _PlayerPageState extends State<PlayerPage> {
               controller: controller,
               textInputAction: TextInputAction.search,
               onSubmitted: (_) => onBuscar(),
+              style: const TextStyle(fontSize: 14),
               decoration: InputDecoration(
                 labelText: label,
                 hintText: hint,
-                prefixIcon: const Icon(Icons.search),
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                prefixIcon: const Icon(Icons.search, size: 20),
+                prefixIconConstraints: const BoxConstraints(
+                  minWidth: 36,
+                  minHeight: 36,
+                ),
                 border: const OutlineInputBorder(),
               ),
             ),
           ),
           const SizedBox(width: 8),
           FilledButton(
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              textStyle: const TextStyle(fontSize: 13),
+              visualDensity: VisualDensity.compact,
+            ),
             onPressed: carregando ? null : onBuscar,
             child: const Text('Buscar'),
           ),
@@ -926,6 +1049,64 @@ class _PlayerPageState extends State<PlayerPage> {
                           overflow: TextOverflow.ellipsis,
                         ),
                   onTap: () => _tocarFaixaAudius(i),
+                );
+              },
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _abaJioSaavn() {
+    return Column(
+      children: [
+        _barraBusca(
+          controller: _buscaJioSaavnController,
+          label: 'Buscar música',
+          hint: 'Ex.: Arijit Singh, Kesariya, hindi',
+          onBuscar: _buscarJioSaavn,
+          carregando: _carregandoJioSaavn,
+        ),
+        if (_carregandoJioSaavn)
+          const Expanded(child: Center(child: CircularProgressIndicator()))
+        else if (_faixasJioSaavn.isEmpty)
+          _listaVazia(
+            _buscouJioSaavn
+                ? 'Nenhuma música para mostrar.'
+                : 'Músicas em destaque do JioSaavn aparecem aqui.',
+          )
+        else
+          Expanded(
+            child: ListView.builder(
+              itemCount: _faixasJioSaavn.length,
+              itemBuilder: (context, i) {
+                final faixa = _faixasJioSaavn[i];
+                final selecionada =
+                    _fonte == FonteMidia.jiosaavn && i == _indiceAtual;
+                final detalhes = [
+                  if (faixa.artista.isNotEmpty) faixa.artista,
+                  if (faixa.duracaoSegundos > 0) formatarDuracao(faixa.duracao),
+                ].join(' • ');
+                return ListTile(
+                  selected: selecionada,
+                  leading: _capa(
+                    faixa.capa,
+                    Icons.music_note,
+                    selecionada: selecionada,
+                  ),
+                  title: Text(
+                    faixa.titulo,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: detalhes.isEmpty
+                      ? null
+                      : Text(
+                          detalhes,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                  onTap: () => _tocarFaixaJioSaavn(i),
                 );
               },
             ),
@@ -1134,8 +1315,11 @@ class _PlayerPageState extends State<PlayerPage> {
 
   Widget _barraDeReproducao(String titulo) {
     final cor = Theme.of(context).colorScheme;
+    final estiloTempo = Theme.of(
+      context,
+    ).textTheme.bodySmall?.copyWith(fontSize: 11);
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      padding: const EdgeInsets.fromLTRB(12, 2, 12, 2),
       decoration: BoxDecoration(
         color: cor.surfaceContainerHigh,
         border: Border(top: BorderSide(color: cor.outlineVariant)),
@@ -1147,17 +1331,20 @@ class _PlayerPageState extends State<PlayerPage> {
             titulo,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleMedium,
+            style: Theme.of(context).textTheme.titleSmall,
           ),
           if (_aoVivo)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
+              padding: const EdgeInsets.symmetric(vertical: 2),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.sensors, size: 18, color: cor.primary),
+                  Icon(Icons.sensors, size: 16, color: cor.primary),
                   const SizedBox(width: 6),
-                  const Text('Transmissão ao vivo'),
+                  const Text(
+                    'Transmissão ao vivo',
+                    style: TextStyle(fontSize: 12),
+                  ),
                 ],
               ),
             )
@@ -1177,27 +1364,38 @@ class _PlayerPageState extends State<PlayerPage> {
                     final maximo = duracao.inMilliseconds <= 0
                         ? 1.0
                         : duracao.inMilliseconds.toDouble();
-                    return Column(
+                    return Row(
                       children: [
-                        Slider(
-                          value: posicao.inMilliseconds.toDouble().clamp(
-                            0,
-                            maximo,
+                        Text(formatarDuracao(posicao), style: estiloTempo),
+                        Expanded(
+                          child: SizedBox(
+                            height: 26,
+                            child: SliderTheme(
+                              data: SliderTheme.of(context).copyWith(
+                                trackHeight: 2,
+                                thumbShape: const RoundSliderThumbShape(
+                                  enabledThumbRadius: 6,
+                                ),
+                                overlayShape: const RoundSliderOverlayShape(
+                                  overlayRadius: 12,
+                                ),
+                              ),
+                              child: Slider(
+                                value: posicao.inMilliseconds.toDouble().clamp(
+                                  0,
+                                  maximo,
+                                ),
+                                max: maximo,
+                                onChanged: duracao > Duration.zero
+                                    ? (valor) => _player.seek(
+                                        Duration(milliseconds: valor.round()),
+                                      )
+                                    : null,
+                              ),
+                            ),
                           ),
-                          max: maximo,
-                          onChanged: duracao > Duration.zero
-                              ? (valor) => _player.seek(
-                                  Duration(milliseconds: valor.round()),
-                                )
-                              : null,
                         ),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(formatarDuracao(posicao)),
-                            Text(formatarDuracao(duracao)),
-                          ],
-                        ),
+                        Text(formatarDuracao(duracao), style: estiloTempo),
                       ],
                     );
                   },
@@ -1213,13 +1411,25 @@ class _PlayerPageState extends State<PlayerPage> {
                 children: [
                   IconButton(
                     tooltip: 'Anterior',
-                    iconSize: 36,
+                    iconSize: 26,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 44,
+                      height: 34,
+                    ),
+                    visualDensity: VisualDensity.compact,
                     icon: const Icon(Icons.skip_previous),
                     onPressed: _aoVivo ? null : _paraAnterior,
                   ),
                   IconButton(
                     tooltip: tocando ? 'Pausar' : 'Tocar',
-                    iconSize: 48,
+                    iconSize: 36,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 48,
+                      height: 36,
+                    ),
+                    visualDensity: VisualDensity.compact,
                     icon: Icon(
                       tocando ? Icons.pause_circle : Icons.play_circle,
                     ),
@@ -1227,7 +1437,13 @@ class _PlayerPageState extends State<PlayerPage> {
                   ),
                   IconButton(
                     tooltip: 'Próxima',
-                    iconSize: 36,
+                    iconSize: 26,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 44,
+                      height: 34,
+                    ),
+                    visualDensity: VisualDensity.compact,
                     icon: const Icon(Icons.skip_next),
                     onPressed: _aoVivo ? null : _paraProxima,
                   ),

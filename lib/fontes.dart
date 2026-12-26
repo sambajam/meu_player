@@ -11,7 +11,18 @@ const String itunesSearchUrl = 'https://itunes.apple.com/search';
 const String archiveSearchUrl = 'https://archive.org/advancedsearch.php';
 const String archiveMetadataUrl = 'https://archive.org/metadata';
 const String archiveDownloadUrl = 'https://archive.org/download';
+const String jioSaavnApiUrl = 'https://saavn.sumit.co';
+const String jioSaavnBuscaUrl = '$jioSaavnApiUrl/api/search/songs';
+const String jioSaavnTermoDestaque = 'top hits';
 const String userAgentApp = 'JamPlayer/1.0';
+
+String _decodificarEntidades(String texto) => texto
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#039;', "'")
+    .replaceAll('&apos;', "'")
+    .replaceAll('&amp;', '&')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>');
 
 String _texto(Object? valor) {
   if (valor == null) return '';
@@ -147,6 +158,100 @@ List<FaixaAudius> parsearFaixasAudius(String corpo) {
 
 String urlAudiusStream(String id) =>
     '$audiusApiUrl/tracks/$id/stream?app_name=$audiusAppName';
+
+class FaixaJioSaavn {
+  FaixaJioSaavn({
+    required this.id,
+    required this.titulo,
+    required this.artista,
+    required this.duracaoSegundos,
+    required this.capa,
+    required this.url,
+  });
+
+  final String id;
+  final String titulo;
+  final String artista;
+  final int duracaoSegundos;
+  final String capa;
+  final String url;
+
+  String get tituloComArtista =>
+      artista.isEmpty ? titulo : '$titulo — $artista';
+
+  Duration get duracao => Duration(seconds: duracaoSegundos);
+}
+
+String _escolherCapa(Map item) {
+  final imagens = item['image'];
+  if (imagens is String && imagens.startsWith('http')) return imagens.trim();
+  if (imagens is! List) return '';
+  var capa = '';
+  for (final imagem in imagens) {
+    if (imagem is! Map) continue;
+    final url = _texto(imagem['url']);
+    if (!url.startsWith('http')) continue;
+    final qualidade = _texto(imagem['quality']);
+    if (capa.isEmpty || qualidade == '500x500') capa = url;
+  }
+  return capa;
+}
+
+String _escolherDownload(Map item) {
+  final fontes = item['downloadUrl'] ?? item['downloadUrls'];
+  final lista = fontes is List ? fontes : (fontes is Map ? [fontes] : const []);
+  var url = '';
+  for (final fonte in lista) {
+    if (fonte is! Map) continue;
+    final endereco = _texto(fonte['url']);
+    if (!endereco.startsWith('http')) continue;
+    final qualidade = _texto(fonte['quality']).toLowerCase();
+    if (url.isEmpty || qualidade == '320kbps') url = endereco;
+  }
+  return url;
+}
+
+List<FaixaJioSaavn> parsearFaixasJioSaavn(String corpo) {
+  final dados = jsonDecode(corpo);
+  if (dados is! Map) return [];
+  final data = dados['data'];
+  if (data is! Map) return [];
+  final lista = data['results'];
+  if (lista is! List) return [];
+  final faixas = <FaixaJioSaavn>[];
+  for (final item in lista) {
+    if (item is! Map) continue;
+    final id = _texto(item['id']);
+    final titulo = _decodificarEntidades(_texto(item['name'] ?? item['title']));
+    final url = _escolherDownload(item);
+    if (id.isEmpty || titulo.isEmpty || url.isEmpty) continue;
+    final artistas = item['artists'];
+    final primarios = artistas is Map ? artistas['primary'] : null;
+    final nomes = <String>[];
+    if (primarios is List) {
+      for (final artista in primarios) {
+        if (artista is! Map) continue;
+        final nome = _decodificarEntidades(_texto(artista['name']));
+        if (nome.isNotEmpty) nomes.add(nome);
+      }
+    }
+    final duracaoBruta = item['duration'];
+    final duracao = duracaoBruta is num
+        ? duracaoBruta.toInt()
+        : int.tryParse('$duracaoBruta') ?? 0;
+    faixas.add(
+      FaixaJioSaavn(
+        id: id,
+        titulo: titulo,
+        artista: nomes.join(', '),
+        duracaoSegundos: duracao < 0 ? 0 : duracao,
+        capa: _escolherCapa(item),
+        url: url,
+      ),
+    );
+  }
+  return faixas;
+}
 
 class Podcast {
   Podcast({

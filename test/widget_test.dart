@@ -87,6 +87,62 @@ void main() {
     );
   });
 
+  test('lê faixas do JioSaavn e ignora entradas inválidas', () {
+    const corpo = '''
+    {
+      "success": true,
+      "data": {
+        "total": 3,
+        "results": [
+          {
+            "id": "rjkrTnma",
+            "name": "Kesariya (From &quot;Brahmastra&quot;)",
+            "duration": 268,
+            "image": [
+              {"quality": "50x50", "url": "https://exemplo.com/50.jpg"},
+              {"quality": "500x500", "url": "https://exemplo.com/500.jpg"}
+            ],
+            "artists": {"primary": [{"name": "Pritam"}, {"name": "Arijit Singh"}]},
+            "downloadUrl": [
+              {"quality": "96kbps", "url": "https://exemplo.com/96.mp4"},
+              {"quality": "320kbps", "url": "https://exemplo.com/320.mp4"}
+            ]
+          },
+          {"id": "", "name": "Sem id", "downloadUrl": [{"quality": "320kbps", "url": "https://exemplo.com/a.mp4"}]},
+          {"id": "SEMURL", "name": "Sem áudio", "downloadUrl": []},
+          {"id": "SIMPLES", "name": "Simples", "downloadUrl": [{"quality": "160kbps", "url": "https://exemplo.com/160.mp4"}]}
+        ]
+      }
+    }
+    ''';
+    final faixas = parsearFaixasJioSaavn(corpo);
+    expect(faixas.length, 2);
+    expect(faixas[0].id, 'rjkrTnma');
+    expect(faixas[0].titulo, 'Kesariya (From "Brahmastra")');
+    expect(faixas[0].artista, 'Pritam, Arijit Singh');
+    expect(faixas[0].duracaoSegundos, 268);
+    expect(faixas[0].capa, 'https://exemplo.com/500.jpg');
+    expect(faixas[0].url, 'https://exemplo.com/320.mp4');
+    expect(
+      faixas[0].tituloComArtista,
+      'Kesariya (From "Brahmastra") — Pritam, Arijit Singh',
+    );
+    expect(faixas[1].id, 'SIMPLES');
+    expect(faixas[1].artista, '');
+    expect(faixas[1].tituloComArtista, 'Simples');
+    expect(faixas[1].duracaoSegundos, 0);
+    expect(faixas[1].capa, '');
+    expect(faixas[1].url, 'https://exemplo.com/160.mp4');
+    expect(parsearFaixasJioSaavn('[]'), isEmpty);
+    expect(parsearFaixasJioSaavn('{"data": "erro"}'), isEmpty);
+    expect(parsearFaixasJioSaavn('{"data": {"results": "erro"}}'), isEmpty);
+  });
+
+  test('monta a URL de busca do JioSaavn', () {
+    expect(jioSaavnBuscaUrl, 'https://saavn.sumit.co/api/search/songs');
+    expect(jioSaavnTermoDestaque, 'top hits');
+  });
+
   test('lê podcasts da resposta do iTunes e ignora entradas sem feed', () {
     const corpo = '''
     {
@@ -221,7 +277,7 @@ void main() {
   });
 
   testWidgets(
-    'Mostra o estado vazio e as abas Arquivos, Rádio, Audius, Podcast e Acervo',
+    'Mostra o estado vazio e as abas Arquivos, Rádio, Audius, JioSaavn, Podcast e Acervo',
     (tester) async {
       await tester.pumpWidget(const JamPlayerApp());
 
@@ -231,6 +287,7 @@ void main() {
       expect(find.text('Arquivos'), findsOneWidget);
       expect(find.text('Rádio'), findsOneWidget);
       expect(find.text('Audius'), findsOneWidget);
+      expect(find.text('JioSaavn'), findsOneWidget);
       expect(find.text('Podcast'), findsOneWidget);
       expect(find.text('Acervo'), findsOneWidget);
     },

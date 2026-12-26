@@ -9,6 +9,7 @@ Este é um app original. Não usa código, marca ou fontes de música de outros 
 - Aba **Arquivos**: adicionar vários arquivos de áudio do aparelho, com tocar, pausar, anterior/próxima e barra de progresso
 - Aba **Rádio**: streaming de estações de rádio públicas do mundo todo
 - Aba **Audius**: buscar e tocar músicas do catálogo aberto do Audius
+- Aba **JioSaavn**: buscar e tocar músicas do catálogo do JioSaavn, em vários idiomas
 - Aba **Podcast**: buscar podcasts do mundo todo e tocar os episódios dos feeds RSS
 - Aba **Acervo**: buscar e tocar músicas e áudios abertos do Internet Archive
 - Reprodução em segundo plano: o áudio continua quando a tela é desligada ou o app vai para trás. Os controles aparecem na notificação (Android) e na tela de bloqueio (iOS)
@@ -18,10 +19,13 @@ Este é um app original. Não usa código, marca ou fontes de música de outros 
 
 - **Rádio**: usa a API pública e aberta [Radio Browser](https://www.radio-browser.info/). As estações são transmissões públicas e legais de rádio na internet.
 - **Audius**: usa a API pública e gratuita [Audius](https://audius.co/), em `https://api.audius.co/v1`. Não precisa de chave de API nem de conta. O app se identifica como `JamPlayer` no parâmetro `app_name`, como a API pede. A busca usa `/tracks/search` e os destaques usam `/tracks/trending`; o áudio vem de `/tracks/{id}/stream`, que redireciona para o arquivo de áudio. As músicas pertencem aos artistas que as publicaram e seguem a licença de cada uma.
+- **JioSaavn**: usa a API pública não oficial [Saavn API](https://saavn.sumit.co/) (projeto aberto de Sumit Kolhe), em `https://saavn.sumit.co/api/search/songs`. Não precisa de chave nem de conta. A busca usa o parâmetro `query` e os destaques usam o termo `top hits`; o áudio vem no campo `downloadUrl` de cada resultado, na qualidade mais alta. As músicas pertencem aos artistas e gravadoras do catálogo do JioSaavn.
 - **Podcast**: usa a API pública [iTunes Search](https://itunes.apple.com/search) (Apple) para achar podcasts e o endereço do feed RSS de cada um. Os episódios são lidos do próprio feed RSS do podcast. Não precisa de chave nem de conta.
 - **Acervo**: usa a API pública do [Internet Archive](https://archive.org/), em `https://archive.org/advancedsearch.php` para a busca e `https://archive.org/metadata/{id}` para a lista de faixas. O áudio vem de `https://archive.org/download/{id}/{arquivo}`. Não precisa de chave.
 
 O app não usa fontes nem APIs de apps de terceiros.
+
+A API do JioSaavn é um servidor público de terceiros, sem garantia de disponibilidade. Se ela sair do ar, a aba JioSaavn mostra um erro e as outras abas continuam funcionando.
 
 ## Rodar localmente
 
