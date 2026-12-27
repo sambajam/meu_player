@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +8,8 @@ import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 
 import 'fontes.dart';
+import 'ia_musica.dart';
+import 'reconhecimento.dart';
 import 'textos.dart';
 
 Future<void> main() async {
@@ -24,12 +27,12 @@ enum FonteMidia {
   arquivo,
   radio,
   audius,
-  jiosaavn,
   podcast,
   acervo,
   bandcamp,
   soundcloud,
   youtubeMusic,
+  ia,
 }
 
 const int _limitePagina = 30;
@@ -83,6 +86,51 @@ const List<(String, String, String)> _opcoesGenero = [
   ('funk', 'Funk', 'Funk'),
 ];
 
+Future<Letras?> buscarLetras(String titulo, String artista) async {
+  final limpoTitulo = titulo.trim();
+  if (limpoTitulo.isEmpty) return null;
+  final limpoArtista = artista.trim();
+  const cabecalhos = {'User-Agent': userAgentLetras};
+  Future<List<Letras>> procurar(Map<String, String> parametros) async {
+    final uri = Uri.parse(
+      lrclibBuscaUrl,
+    ).replace(queryParameters: parametros);
+    final resposta = await http.get(uri, headers: cabecalhos);
+    if (resposta.statusCode != 200) return [];
+    return parsearLetrasLrclib(resposta.body);
+  }
+
+  final parametros = <String, String>{'track_name': limpoTitulo};
+  if (limpoArtista.isNotEmpty) parametros['artist_name'] = limpoArtista;
+  var lista = await procurar(parametros);
+  if (lista.isEmpty) {
+    lista = await procurar({
+      'q': [limpoArtista, limpoTitulo]
+          .where((parte) => parte.isNotEmpty)
+          .join(' '),
+    });
+  }
+  if (lista.isNotEmpty) return lista.first;
+  if (limpoArtista.isNotEmpty) {
+    try {
+      final resposta = await http.get(
+        Uri.parse(
+          '$lyricsOvhUrl/${Uri.encodeComponent(limpoArtista)}/'
+          '${Uri.encodeComponent(limpoTitulo)}',
+        ),
+        headers: cabecalhos,
+      );
+      if (resposta.statusCode == 200) {
+        final texto = parsearLetraLyricsOvh(resposta.body);
+        if (texto.isNotEmpty) return Letras(texto: texto);
+      }
+    } catch (_) {
+      // Sem letra na segunda fonte.
+    }
+  }
+  return null;
+}
+
 class JamPlayerApp extends StatelessWidget {
   const JamPlayerApp({super.key});
 
@@ -115,14 +163,11 @@ class _PlayerPageState extends State<PlayerPage> {
   final List<Musica> _musicas = [];
   final List<Estacao> _estacoes = [];
   final List<FaixaAudius> _faixasAudius = [];
-  final List<FaixaJioSaavn> _faixasJioSaavn = [];
   final List<FaixaBandcamp> _faixasBandcamp = [];
   final List<FaixaSoundCloud> _faixasSoundCloud = [];
   final List<FaixaYouTubeMusic> _faixasYouTubeMusic = [];
   final TextEditingController _buscaController = TextEditingController();
   final TextEditingController _buscaAudiusController = TextEditingController();
-  final TextEditingController _buscaJioSaavnController =
-      TextEditingController();
   final TextEditingController _buscaPodcastController = TextEditingController();
   final TextEditingController _buscaAcervoController = TextEditingController();
   final TextEditingController _buscaBandcampController =
@@ -131,6 +176,34 @@ class _PlayerPageState extends State<PlayerPage> {
       TextEditingController();
   final TextEditingController _buscaYouTubeMusicController =
       TextEditingController();
+
+  // Letras.
+  final Map<String, Letras?> _cacheLetras = {};
+
+  // Reconhecedor de música.
+  final ReconhecedorMusica _reconhecedor = ReconhecedorMusica();
+  bool _ouvindo = false;
+  bool _identificando = false;
+  MusicaReconhecida? _reconhecida;
+  String? _erroReconhecer;
+
+  // AI-Music.
+  final TextEditingController _iaEstiloController = TextEditingController();
+  final TextEditingController _iaLetrasController = TextEditingController();
+  final TextEditingController _iaConceitoController = TextEditingController();
+  bool _iaCover = false;
+  bool _iaInstrumental = false;
+  bool _iaAcapela = false;
+  String _iaIdiomaLetra = 'English';
+  String _iaModo = 'full';
+  String _iaArquivoOrigem = '';
+  IaAnaliseFonte? _iaAnalise;
+  bool _iaGerandoMusica = false;
+  bool _iaGerandoLetra = false;
+  bool _iaAnalisando = false;
+  String _iaStatus = '';
+  String? _iaErro;
+  final List<(String, String)> _iaResultados = [];
 
   final List<Podcast> _podcasts = [];
   Podcast? _podcastAberto;
@@ -149,8 +222,6 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _buscouEstacoes = false;
   bool _carregandoAudius = false;
   bool _buscouAudius = false;
-  bool _carregandoJioSaavn = false;
-  bool _buscouJioSaavn = false;
   bool _carregandoBandcamp = false;
   bool _buscouBandcamp = false;
   bool _carregandoSoundCloud = false;
@@ -179,17 +250,12 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _carregandoMais = false;
   bool _temMaisEstacoes = false;
   bool _temMaisAudius = false;
-  bool _temMaisJioSaavn = false;
   bool _temMaisSoundCloud = false;
   bool _temMaisPodcasts = false;
   bool _temMaisAcervo = false;
-  int _paginaJioSaavn = 1;
   String? _proximaSoundCloud;
-  String _espelhoJioSaavn = jioSaavnApiUrl;
   String _termoEstacoes = '';
   String _consultaAudius = '';
-  String _consultaJioSaavn = '';
-  String _idiomaJioSaavnAtual = '';
   String _consultaBandcamp = '';
   String _consultaSoundCloud = '';
   String _consultaYouTubeMusic = '';
@@ -206,12 +272,15 @@ class _PlayerPageState extends State<PlayerPage> {
   void dispose() {
     _buscaController.dispose();
     _buscaAudiusController.dispose();
-    _buscaJioSaavnController.dispose();
     _buscaPodcastController.dispose();
     _buscaAcervoController.dispose();
     _buscaBandcampController.dispose();
     _buscaSoundCloudController.dispose();
     _buscaYouTubeMusicController.dispose();
+    _iaEstiloController.dispose();
+    _iaLetrasController.dispose();
+    _iaConceitoController.dispose();
+    _reconhecedor.dispose();
     _player.dispose();
     super.dispose();
   }
@@ -323,26 +392,6 @@ class _PlayerPageState extends State<PlayerPage> {
         ),
       ),
       fonte: FonteMidia.audius,
-      titulo: faixa.tituloComArtista,
-      indice: indice,
-      nomeParaErro: faixa.titulo,
-    );
-  }
-
-  Future<void> _tocarFaixaJioSaavn(int indice) async {
-    final faixa = _faixasJioSaavn[indice];
-    await _tocar(
-      source: AudioSource.uri(
-        Uri.parse(faixa.url),
-        tag: MediaItem(
-          id: 'jiosaavn:${faixa.id}',
-          album: 'JioSaavn',
-          title: faixa.titulo,
-          artist: faixa.artista,
-          artUri: _uriCapa(faixa.capa),
-        ),
-      ),
-      fonte: FonteMidia.jiosaavn,
       titulo: faixa.tituloComArtista,
       indice: indice,
       nomeParaErro: faixa.titulo,
@@ -682,13 +731,6 @@ class _PlayerPageState extends State<PlayerPage> {
             atual > 0 ? atual - 1 : _faixasAudius.length - 1,
           );
         }
-      case FonteMidia.jiosaavn:
-        if (_faixasJioSaavn.isNotEmpty) {
-          final atual = _indiceAtual ?? 0;
-          await _tocarFaixaJioSaavn(
-            atual > 0 ? atual - 1 : _faixasJioSaavn.length - 1,
-          );
-        }
       case FonteMidia.bandcamp:
         if (_faixasBandcamp.isNotEmpty) {
           final atual = _indiceAtual ?? 0;
@@ -724,6 +766,7 @@ class _PlayerPageState extends State<PlayerPage> {
         }
       case FonteMidia.radio:
       case FonteMidia.nenhuma:
+      case FonteMidia.ia:
         break;
     }
   }
@@ -740,13 +783,6 @@ class _PlayerPageState extends State<PlayerPage> {
           final atual = _indiceAtual ?? _faixasAudius.length - 1;
           await _tocarFaixaAudius(
             atual < _faixasAudius.length - 1 ? atual + 1 : 0,
-          );
-        }
-      case FonteMidia.jiosaavn:
-        if (_faixasJioSaavn.isNotEmpty) {
-          final atual = _indiceAtual ?? _faixasJioSaavn.length - 1;
-          await _tocarFaixaJioSaavn(
-            atual < _faixasJioSaavn.length - 1 ? atual + 1 : 0,
           );
         }
       case FonteMidia.bandcamp:
@@ -784,6 +820,7 @@ class _PlayerPageState extends State<PlayerPage> {
         }
       case FonteMidia.radio:
       case FonteMidia.nenhuma:
+      case FonteMidia.ia:
         break;
     }
   }
@@ -977,142 +1014,13 @@ class _PlayerPageState extends State<PlayerPage> {
     }
   }
 
-  Uri _uriJioSaavn(String espelho, int pagina) {
-    final parametros = <String, String>{
-      'query': _consultaJioSaavn,
-      'limit': '$_limitePagina',
-      'page': '$pagina',
-    };
-    if (_idiomaJioSaavnAtual.isNotEmpty) {
-      parametros['language'] = _idiomaJioSaavnAtual;
-    }
-    return Uri.parse(
-      '$espelho/api/search/songs',
-    ).replace(queryParameters: parametros);
-  }
-
-  Future<void> _carregarJioSaavn(String busca) async {
-    final base = busca.trim().isEmpty ? jioSaavnTermoDestaque : busca.trim();
-    _consultaJioSaavn = _textoFiltros(base);
-    _idiomaJioSaavnAtual = idiomaConteudo(_filtros.idioma);
-    setState(() {
-      _carregandoJioSaavn = true;
-      _temMaisJioSaavn = false;
-      _erros.remove(3);
-    });
-    try {
-      String? ultimoErro;
-      List<FaixaJioSaavn>? faixas;
-      for (final espelho in jioSaavnEspelhos) {
-        try {
-          final resposta = await http.get(
-            _uriJioSaavn(espelho, 1),
-            headers: _cabecalhos,
-          );
-          if (resposta.statusCode != 200) {
-            ultimoErro = 'código ${resposta.statusCode}';
-            continue;
-          }
-          final lista = parsearFaixasJioSaavn(resposta.body);
-          if (lista.isEmpty && busca.trim().isNotEmpty) {
-            ultimoErro = 'resposta sem resultados';
-            continue;
-          }
-          faixas = lista;
-          _espelhoJioSaavn = espelho;
-          break;
-        } catch (e) {
-          ultimoErro = '$e';
-        }
-      }
-      if (!mounted) return;
-      if (faixas == null) {
-        setState(() {
-          _carregandoJioSaavn = false;
-          _buscouJioSaavn = true;
-          _erros[3] = _t.falhaFonte('JioSaavn', ultimoErro ?? 'sem conexão');
-        });
-        return;
-      }
-      setState(() {
-        _faixasJioSaavn
-          ..clear()
-          ..addAll(faixas!);
-        _paginaJioSaavn = 1;
-        _carregandoJioSaavn = false;
-        _buscouJioSaavn = true;
-        _temMaisJioSaavn = faixas.length >= _limitePagina;
-        if (faixas.isEmpty) {
-          _erros[3] = busca.trim().isEmpty
-              ? _t.semDestaqueMusica('JioSaavn')
-              : _t.nenhumJioSaavn(busca.trim());
-        }
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _carregandoJioSaavn = false;
-        _buscouJioSaavn = true;
-        _erros[3] = _t.erroSemConexao('JioSaavn', e);
-      });
-    }
-  }
-
-  Future<void> _carregarMaisJioSaavn() async {
-    if (_carregandoMais || !_temMaisJioSaavn) return;
-    setState(() => _carregandoMais = true);
-    try {
-      final pagina = _paginaJioSaavn + 1;
-      final ordem = <String>[
-        _espelhoJioSaavn,
-        ...jioSaavnEspelhos.where((e) => e != _espelhoJioSaavn),
-      ];
-      List<FaixaJioSaavn>? faixas;
-      for (final espelho in ordem) {
-        try {
-          final resposta = await http.get(
-            _uriJioSaavn(espelho, pagina),
-            headers: _cabecalhos,
-          );
-          if (resposta.statusCode != 200) continue;
-          faixas = parsearFaixasJioSaavn(resposta.body);
-          _espelhoJioSaavn = espelho;
-          break;
-        } catch (_) {
-          continue;
-        }
-      }
-      if (!mounted) return;
-      if (faixas == null) {
-        setState(() {
-          _carregandoMais = false;
-          _temMaisJioSaavn = false;
-        });
-        return;
-      }
-      setState(() {
-        final ids = _faixasJioSaavn.map((f) => f.id).toSet();
-        _faixasJioSaavn.addAll(faixas!.where((f) => ids.add(f.id)));
-        _paginaJioSaavn = pagina;
-        _carregandoMais = false;
-        _temMaisJioSaavn = faixas.length >= _limitePagina;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _carregandoMais = false;
-        _temMaisJioSaavn = false;
-      });
-    }
-  }
-
   Future<void> _carregarBandcamp(String busca) async {
     final digitou = busca.trim().isNotEmpty;
     final base = digitou ? busca.trim() : bandcampTermoDestaque;
     _consultaBandcamp = _textoFiltros(base);
     setState(() {
       _carregandoBandcamp = true;
-      _erros.remove(6);
+      _erros.remove(5);
     });
     try {
       final resposta = await http.post(
@@ -1133,7 +1041,7 @@ class _PlayerPageState extends State<PlayerPage> {
         setState(() {
           _carregandoBandcamp = false;
           _buscouBandcamp = true;
-          _erros[6] = _t.erroCodigo('Bandcamp', resposta.statusCode);
+          _erros[5] = _t.erroCodigo('Bandcamp', resposta.statusCode);
         });
         return;
       }
@@ -1145,7 +1053,7 @@ class _PlayerPageState extends State<PlayerPage> {
         _carregandoBandcamp = false;
         _buscouBandcamp = true;
         if (faixas.isEmpty) {
-          _erros[6] = digitou
+          _erros[5] = digitou
               ? _t.nenhumBandcamp(busca.trim())
               : _t.semDestaqueMusica('Bandcamp');
         }
@@ -1155,7 +1063,7 @@ class _PlayerPageState extends State<PlayerPage> {
       setState(() {
         _carregandoBandcamp = false;
         _buscouBandcamp = true;
-        _erros[6] = _t.erroSemConexao('Bandcamp', e);
+        _erros[5] = _t.erroSemConexao('Bandcamp', e);
       });
     }
   }
@@ -1168,7 +1076,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _carregandoSoundCloud = true;
       _temMaisSoundCloud = false;
       _proximaSoundCloud = null;
-      _erros.remove(7);
+      _erros.remove(6);
     });
     try {
       String? ultimoErro;
@@ -1204,7 +1112,7 @@ class _PlayerPageState extends State<PlayerPage> {
         setState(() {
           _carregandoSoundCloud = false;
           _buscouSoundCloud = true;
-          _erros[7] = _t.falhaFonte('SoundCloud', ultimoErro ?? 'sem conexão');
+          _erros[6] = _t.falhaFonte('SoundCloud', ultimoErro ?? 'sem conexão');
         });
         return;
       }
@@ -1217,7 +1125,7 @@ class _PlayerPageState extends State<PlayerPage> {
         _buscouSoundCloud = true;
         _temMaisSoundCloud = proxima != null;
         if (faixas.isEmpty) {
-          _erros[7] = digitou
+          _erros[6] = digitou
               ? _t.nenhumSoundCloud(busca.trim())
               : _t.semDestaqueMusica('SoundCloud');
         }
@@ -1227,7 +1135,7 @@ class _PlayerPageState extends State<PlayerPage> {
       setState(() {
         _carregandoSoundCloud = false;
         _buscouSoundCloud = true;
-        _erros[7] = _t.erroSemConexao('SoundCloud', e);
+        _erros[6] = _t.erroSemConexao('SoundCloud', e);
       });
     }
   }
@@ -1293,7 +1201,7 @@ class _PlayerPageState extends State<PlayerPage> {
     final regiao = _filtros.regiao.isNotEmpty ? _filtros.regiao : 'BR';
     setState(() {
       _carregandoYouTubeMusic = true;
-      _erros.remove(8);
+      _erros.remove(7);
     });
     try {
       final resposta = await http.post(
@@ -1322,7 +1230,7 @@ class _PlayerPageState extends State<PlayerPage> {
         setState(() {
           _carregandoYouTubeMusic = false;
           _buscouYouTubeMusic = true;
-          _erros[8] = _t.erroCodigo('YouTube Music', resposta.statusCode);
+          _erros[7] = _t.erroCodigo('YouTube Music', resposta.statusCode);
         });
         return;
       }
@@ -1334,7 +1242,7 @@ class _PlayerPageState extends State<PlayerPage> {
         _carregandoYouTubeMusic = false;
         _buscouYouTubeMusic = true;
         if (faixas.isEmpty) {
-          _erros[8] = digitou
+          _erros[7] = digitou
               ? _t.nenhumYouTubeMusic(busca.trim())
               : _t.semDestaqueMusica('YouTube Music');
         }
@@ -1344,7 +1252,7 @@ class _PlayerPageState extends State<PlayerPage> {
       setState(() {
         _carregandoYouTubeMusic = false;
         _buscouYouTubeMusic = true;
-        _erros[8] = _t.erroSemConexao('YouTube Music', e);
+        _erros[7] = _t.erroSemConexao('YouTube Music', e);
       });
     }
   }
@@ -1368,7 +1276,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _carregandoPodcasts = true;
       _podcastAberto = null;
       _temMaisPodcasts = false;
-      _erros.remove(4);
+      _erros.remove(3);
     });
     try {
       final uri = Uri.parse(
@@ -1380,7 +1288,7 @@ class _PlayerPageState extends State<PlayerPage> {
         setState(() {
           _carregandoPodcasts = false;
           _buscouPodcasts = true;
-          _erros[4] = _t.erroCodigo(_t.podcast, resposta.statusCode);
+          _erros[3] = _t.erroCodigo(_t.podcast, resposta.statusCode);
         });
         return;
       }
@@ -1393,7 +1301,7 @@ class _PlayerPageState extends State<PlayerPage> {
         _buscouPodcasts = true;
         _temMaisPodcasts = podcasts.length >= _limitePagina;
         if (podcasts.isEmpty) {
-          _erros[4] = _t.nenhumPodcast(termo);
+          _erros[3] = _t.nenhumPodcast(termo);
         }
       });
     } catch (e) {
@@ -1401,7 +1309,7 @@ class _PlayerPageState extends State<PlayerPage> {
       setState(() {
         _carregandoPodcasts = false;
         _buscouPodcasts = true;
-        _erros[4] = _t.erroSemConexao('iTunes', e);
+        _erros[3] = _t.erroSemConexao('iTunes', e);
       });
     }
   }
@@ -1443,7 +1351,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _podcastAberto = podcast;
       _episodios.clear();
       _carregandoEpisodios = true;
-      _erros.remove(4);
+      _erros.remove(3);
     });
     try {
       final resposta = await http.get(
@@ -1454,7 +1362,7 @@ class _PlayerPageState extends State<PlayerPage> {
       if (resposta.statusCode != 200) {
         setState(() {
           _carregandoEpisodios = false;
-          _erros[4] = _t.erroFeedPodcast(resposta.statusCode);
+          _erros[3] = _t.erroFeedPodcast(resposta.statusCode);
         });
         return;
       }
@@ -1468,14 +1376,14 @@ class _PlayerPageState extends State<PlayerPage> {
           ..addAll(episodios);
         _carregandoEpisodios = false;
         if (episodios.isEmpty) {
-          _erros[4] = _t.nenhumEpisodioPodcast;
+          _erros[3] = _t.nenhumEpisodioPodcast;
         }
       });
     } catch (e) {
       if (!mounted || _podcastAberto?.feedUrl != podcast.feedUrl) return;
       setState(() {
         _carregandoEpisodios = false;
-        _erros[4] = _t.erroCarregarEpisodios(e);
+        _erros[3] = _t.erroCarregarEpisodios(e);
       });
     }
   }
@@ -1499,7 +1407,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _carregandoAcervo = true;
       _itemAcervoAberto = null;
       _temMaisAcervo = false;
-      _erros.remove(5);
+      _erros.remove(4);
     });
     try {
       final uri = Uri.parse(archiveSearchUrl).replace(
@@ -1518,7 +1426,7 @@ class _PlayerPageState extends State<PlayerPage> {
         setState(() {
           _carregandoAcervo = false;
           _buscouAcervo = true;
-          _erros[5] = _t.erroCodigo(_t.acervo, resposta.statusCode);
+          _erros[4] = _t.erroCodigo(_t.acervo, resposta.statusCode);
         });
         return;
       }
@@ -1531,7 +1439,7 @@ class _PlayerPageState extends State<PlayerPage> {
         _buscouAcervo = true;
         _temMaisAcervo = itens.length >= _limitePagina;
         if (itens.isEmpty) {
-          _erros[5] = termo.isEmpty
+          _erros[4] = termo.isEmpty
               ? _t.semDestaqueAcervo
               : _t.nenhumAcervo(termo);
         }
@@ -1541,7 +1449,7 @@ class _PlayerPageState extends State<PlayerPage> {
       setState(() {
         _carregandoAcervo = false;
         _buscouAcervo = true;
-        _erros[5] = _t.erroSemConexao(_t.acervo, e);
+        _erros[4] = _t.erroSemConexao(_t.acervo, e);
       });
     }
   }
@@ -1590,7 +1498,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _itemAcervoAberto = item;
       _faixasAcervo.clear();
       _carregandoFaixas = true;
-      _erros.remove(5);
+      _erros.remove(4);
     });
     try {
       final resposta = await http.get(
@@ -1601,7 +1509,7 @@ class _PlayerPageState extends State<PlayerPage> {
       if (resposta.statusCode != 200) {
         setState(() {
           _carregandoFaixas = false;
-          _erros[5] = _t.erroDadosAcervo(resposta.statusCode);
+          _erros[4] = _t.erroDadosAcervo(resposta.statusCode);
         });
         return;
       }
@@ -1612,14 +1520,14 @@ class _PlayerPageState extends State<PlayerPage> {
           ..addAll(faixas);
         _carregandoFaixas = false;
         if (faixas.isEmpty) {
-          _erros[5] = _t.nenhumaFaixaItem;
+          _erros[4] = _t.nenhumaFaixaItem;
         }
       });
     } catch (e) {
       if (!mounted || _itemAcervoAberto?.id != item.id) return;
       setState(() {
         _carregandoFaixas = false;
-        _erros[5] = _t.erroCarregarFaixas(e);
+        _erros[4] = _t.erroCarregarFaixas(e);
       });
     }
   }
@@ -1627,8 +1535,6 @@ class _PlayerPageState extends State<PlayerPage> {
   void _buscarEstacoes() => _carregarEstacoes(_buscaController.text);
 
   void _buscarAudius() => _carregarAudius(_buscaAudiusController.text);
-
-  void _buscarJioSaavn() => _carregarJioSaavn(_buscaJioSaavnController.text);
 
   void _buscarPodcasts() => _carregarPodcasts(_buscaPodcastController.text);
 
@@ -1650,12 +1556,11 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _precisaCarregarAba(int indice) => switch (indice) {
     1 => !_buscouEstacoes && !_carregandoEstacoes,
     2 => !_buscouAudius && !_carregandoAudius,
-    3 => !_buscouJioSaavn && !_carregandoJioSaavn,
-    4 => !_buscouPodcasts && !_carregandoPodcasts,
-    5 => !_buscouAcervo && !_carregandoAcervo,
-    6 => !_buscouBandcamp && !_carregandoBandcamp,
-    7 => !_buscouSoundCloud && !_carregandoSoundCloud,
-    8 => !_buscouYouTubeMusic && !_carregandoYouTubeMusic,
+    3 => !_buscouPodcasts && !_carregandoPodcasts,
+    4 => !_buscouAcervo && !_carregandoAcervo,
+    5 => !_buscouBandcamp && !_carregandoBandcamp,
+    6 => !_buscouSoundCloud && !_carregandoSoundCloud,
+    7 => !_buscouYouTubeMusic && !_carregandoYouTubeMusic,
     _ => false,
   };
 
@@ -1679,7 +1584,7 @@ class _PlayerPageState extends State<PlayerPage> {
   void _aplicarFiltros(Filtros novos) {
     if (novos.eIgual(_filtros)) return;
     setState(() => _filtros = novos);
-    for (var indice = 1; indice <= 8; indice++) {
+    for (var indice = 1; indice <= 7; indice++) {
       _carregarAba(indice);
     }
   }
@@ -1693,16 +1598,14 @@ class _PlayerPageState extends State<PlayerPage> {
       case 2:
         _carregarAudius(_buscaAudiusController.text);
       case 3:
-        _carregarJioSaavn(_buscaJioSaavnController.text);
-      case 4:
         _carregarPodcasts(_buscaPodcastController.text);
-      case 5:
+      case 4:
         _carregarAcervo(_buscaAcervoController.text);
-      case 6:
+      case 5:
         _carregarBandcamp(_buscaBandcampController.text);
-      case 7:
+      case 6:
         _carregarSoundCloud(_buscaSoundCloudController.text);
-      case 8:
+      case 7:
         _carregarYouTubeMusic(_buscaYouTubeMusicController.text);
       default:
         break;
@@ -1790,12 +1693,13 @@ class _PlayerPageState extends State<PlayerPage> {
       (Icons.music_note_outlined, Icons.music_note, _t.arquivos),
       (Icons.radio_outlined, Icons.radio, _t.radio),
       (Icons.cloud_outlined, Icons.cloud, _t.audius),
-      (Icons.library_music_outlined, Icons.library_music, _t.jioSaavn),
       (Icons.podcasts_outlined, Icons.podcasts, _t.podcast),
       (Icons.public_outlined, Icons.public, _t.acervo),
       (Icons.album_outlined, Icons.album, _t.bandcamp),
       (Icons.graphic_eq, Icons.graphic_eq, _t.soundCloud),
       (Icons.smart_display_outlined, Icons.smart_display, _t.youtubeMusic),
+      (Icons.auto_awesome_outlined, Icons.auto_awesome, _t.aiMusic),
+      (Icons.mic_none_outlined, Icons.mic, _t.reconhecer),
     ];
     return Container(
       height: 52,
@@ -1882,17 +1786,19 @@ class _PlayerPageState extends State<PlayerPage> {
       case 2:
         return _abaAudius();
       case 3:
-        return _abaJioSaavn();
-      case 4:
         return _abaPodcasts();
-      case 5:
+      case 4:
         return _abaAcervo();
-      case 6:
+      case 5:
         return _abaBandcamp();
-      case 7:
+      case 6:
         return _abaSoundCloud();
-      default:
+      case 7:
         return _abaYouTubeMusic();
+      case 8:
+        return _abaIaMusica();
+      default:
+        return _abaReconhecer();
     }
   }
 
@@ -2188,62 +2094,6 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
-  Widget _abaJioSaavn() {
-    return Column(
-      children: [
-        _barraBusca(
-          controller: _buscaJioSaavnController,
-          label: _t.buscarMusica,
-          hint: _t.hintJioSaavn,
-          onBuscar: _buscarJioSaavn,
-          carregando: _carregandoJioSaavn,
-        ),
-        if (_carregandoJioSaavn)
-          const Expanded(child: Center(child: CircularProgressIndicator()))
-        else if (_faixasJioSaavn.isEmpty)
-          _listaVazia(_buscouJioSaavn ? _t.vazioMusicas : _t.destaqueJioSaavn)
-        else
-          _listaPaginada(
-            quantidade: _faixasJioSaavn.length,
-            temMais: _temMaisJioSaavn,
-            onCarregarMais: _carregarMaisJioSaavn,
-            itemBuilder: (context, i) {
-              final faixa = _faixasJioSaavn[i];
-              final selecionada =
-                  _fonte == FonteMidia.jiosaavn && i == _indiceAtual;
-              final detalhes = [
-                if (faixa.artista.isNotEmpty) faixa.artista,
-                if (faixa.duracaoSegundos > 0) formatarDuracao(faixa.duracao),
-              ].join(' • ');
-              return ListTile(
-                selected: selecionada,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                titleAlignment: ListTileTitleAlignment.center,
-                leading: _capa(
-                  faixa.capa,
-                  Icons.music_note,
-                  selecionada: selecionada,
-                ),
-                title: Text(
-                  faixa.titulo,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: detalhes.isEmpty
-                    ? null
-                    : Text(
-                        detalhes,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                onTap: () => _tocarFaixaJioSaavn(i),
-              );
-            },
-          ),
-      ],
-    );
-  }
-
   Widget _abaPodcasts() {
     final podcast = _podcastAberto;
     if (podcast != null) {
@@ -2254,7 +2104,7 @@ class _PlayerPageState extends State<PlayerPage> {
             subtitulo: podcast.artista,
             onVoltar: () => setState(() {
               _podcastAberto = null;
-              _erros.remove(4);
+              _erros.remove(3);
             }),
           ),
           if (_carregandoEpisodios)
@@ -2351,7 +2201,7 @@ class _PlayerPageState extends State<PlayerPage> {
             subtitulo: item.criador,
             onVoltar: () => setState(() {
               _itemAcervoAberto = null;
-              _erros.remove(5);
+              _erros.remove(4);
             }),
           ),
           if (_carregandoFaixas)
@@ -2614,6 +2464,596 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
+  Future<void> _escolherAudioIa() async {
+    try {
+      final arquivos = await FilePicker.pickFiles(type: FileType.audio);
+      final caminho = arquivos.isEmpty ? null : arquivos.first.path;
+      if (caminho == null || !mounted) return;
+      setState(() {
+        _iaArquivoOrigem = caminho;
+        _iaAnalise = null;
+        _iaErro = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _iaErro = _t.erroIaMusica(e));
+    }
+  }
+
+  Future<void> _analisarAudioIa() async {
+    if (_iaArquivoOrigem.isEmpty) {
+      setState(() => _iaErro = _t.aiSemOrigem);
+      return;
+    }
+    setState(() {
+      _iaAnalisando = true;
+      _iaErro = null;
+    });
+    try {
+      final analise = await iaAnalisarFonte(_iaArquivoOrigem);
+      if (!mounted) return;
+      setState(() {
+        _iaAnalise = analise;
+        _iaAnalisando = false;
+        if (analise.letras.isNotEmpty) {
+          _iaLetrasController.text = analise.letras;
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _iaAnalisando = false;
+        _iaErro = _t.erroIaMusica(e);
+      });
+    }
+  }
+
+  Future<void> _gerarLetraIa() async {
+    final conceito = _iaConceitoController.text.trim();
+    if (conceito.isEmpty) {
+      setState(() => _iaErro = _t.aiSemConceito);
+      return;
+    }
+    setState(() {
+      _iaGerandoLetra = true;
+      _iaErro = null;
+    });
+    try {
+      final estilo = _iaEstiloController.text.trim();
+      final letra = await iaEscreverLetra(
+        conceito: conceito,
+        estilo: estilo.isEmpty ? 'pop' : estilo,
+        idioma: _iaIdiomaLetra,
+        estrutura:
+            'Verse – Chorus – Verse – Chorus – Bridge – Chorus – Outro',
+      );
+      if (!mounted) return;
+      setState(() {
+        _iaLetrasController.text = letra;
+        _iaGerandoLetra = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _iaGerandoLetra = false;
+        _iaErro = _t.erroIaMusica(e);
+      });
+    }
+  }
+
+  Future<void> _gerarMusicaIa() async {
+    final estiloBase = _iaEstiloController.text.trim();
+    if (estiloBase.isEmpty) {
+      setState(() {
+        _iaErro = _t.aiSemEstilo;
+        _iaStatus = '';
+      });
+      return;
+    }
+    if (_iaCover && _iaAnalise == null) {
+      setState(() {
+        _iaErro = _t.aiSemAnalise;
+        _iaStatus = '';
+      });
+      return;
+    }
+    final letras = _iaInstrumental ? '' : _iaLetrasController.text.trim();
+    if (!_iaInstrumental && letras.isEmpty) {
+      setState(() {
+        _iaErro = _t.aiSemLetras;
+        _iaStatus = '';
+      });
+      return;
+    }
+    var estilo = estiloBase;
+    if (_iaInstrumental) {
+      estilo = '$estilo, instrumental, no vocals';
+    } else if (_iaAcapela) {
+      estilo = '$estilo, a cappella, voices only, no instruments';
+    }
+    final modo = _iaInstrumental
+        ? 'off'
+        : _iaCover && _iaAnalise != null
+        ? 'full'
+        : _iaModo;
+    final abc = _iaCover ? (_iaAnalise?.abc ?? '') : '';
+    setState(() {
+      _iaGerandoMusica = true;
+      _iaErro = null;
+      _iaStatus = _t.aiGerando;
+    });
+    try {
+      final url = await iaGerarMusica(
+        estilo: estilo,
+        letras: letras,
+        modo: modo,
+        abc: abc,
+        seed: DateTime.now().millisecondsSinceEpoch % 1000000,
+        aoStatus: (status) {
+          if (mounted) setState(() => _iaStatus = status);
+        },
+      );
+      if (!mounted) return;
+      final titulo = estiloBase.length > 60
+          ? '${estiloBase.substring(0, 60)}...'
+          : estiloBase;
+      setState(() {
+        _iaGerandoMusica = false;
+        _iaStatus = '';
+        _iaResultados.add((titulo, url));
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _iaGerandoMusica = false;
+        _iaStatus = '';
+        _iaErro = _t.erroIaMusica(e);
+      });
+    }
+  }
+
+  Future<void> _tocarIa(String titulo, String url) async {
+    await _tocar(
+      source: AudioSource.uri(
+        Uri.parse(url),
+        tag: MediaItem(
+          id: 'ia:$url',
+          album: 'AI-Music',
+          title: titulo,
+          artist: _t.aiMusic,
+        ),
+      ),
+      fonte: FonteMidia.ia,
+      titulo: '$titulo — AI-Music',
+      indice: null,
+    );
+  }
+
+  Widget _abaIaMusica() {
+    final cor = Theme.of(context).colorScheme;
+    final ocupado = _iaGerandoMusica || _iaAnalisando || _iaGerandoLetra;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      children: [
+        SegmentedButton<bool>(
+          showSelectedIcon: false,
+          segments: [
+            ButtonSegment<bool>(
+              value: false,
+              label: Text(_t.aiCriarMusica, textAlign: TextAlign.center),
+            ),
+            ButtonSegment<bool>(
+              value: true,
+              label: Text(_t.aiCover, textAlign: TextAlign.center),
+            ),
+          ],
+          selected: {_iaCover},
+          onSelectionChanged: _iaGerandoMusica
+              ? null
+              : (selecao) => setState(() => _iaCover = selecao.first),
+        ),
+        const SizedBox(height: 12),
+        if (_iaCover) ...[
+          Text(_t.aiArquivoOrigem, style: Theme.of(context).textTheme.labelLarge),
+          const SizedBox(height: 6),
+          OutlinedButton.icon(
+            onPressed: ocupado ? null : _escolherAudioIa,
+            icon: const Icon(Icons.audio_file_outlined),
+            label: Text(_t.aiEscolherAudio),
+          ),
+          if (_iaArquivoOrigem.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                _iaArquivoOrigem.split(Platform.pathSeparator).last,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          const SizedBox(height: 8),
+          FilledButton.tonalIcon(
+            onPressed: _iaArquivoOrigem.isEmpty || ocupado
+                ? null
+                : _analisarAudioIa,
+            icon: _iaAnalisando
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.music_note),
+            label: Text(_iaAnalisando ? _t.aiAnalisando : _t.aiAnalisar),
+          ),
+          if (_iaAnalise != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                _t.aiAnaliseOk,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: cor.primary),
+              ),
+            ),
+          const SizedBox(height: 12),
+        ],
+        TextField(
+          controller: _iaEstiloController,
+          decoration: InputDecoration(
+            labelText: _t.aiEstilo,
+            hintText: _t.aiEstiloDica,
+            border: const OutlineInputBorder(),
+          ),
+          maxLines: 2,
+          minLines: 1,
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(_t.aiInstrumental),
+          value: _iaInstrumental,
+          onChanged: _iaGerandoMusica
+              ? null
+              : (valor) => setState(() {
+                  _iaInstrumental = valor;
+                  if (valor) _iaAcapela = false;
+                }),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(_t.aiAcapela),
+          value: _iaAcapela,
+          onChanged: _iaGerandoMusica
+              ? null
+              : (valor) => setState(() {
+                  _iaAcapela = valor;
+                  if (valor) _iaInstrumental = false;
+                }),
+        ),
+        if (!_iaInstrumental) ...[
+          Text(_t.aiModoLetra, style: Theme.of(context).textTheme.labelLarge),
+          const SizedBox(height: 4),
+          Text(_t.aiModoLetraDica, style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 6),
+          SegmentedButton<String>(
+            showSelectedIcon: false,
+            segments: [
+              ButtonSegment(value: 'full', label: Text(_t.aiModoCompleto)),
+              ButtonSegment(value: 'melody', label: Text(_t.aiModoMelodia)),
+              ButtonSegment(value: 'off', label: Text(_t.aiModoRapido)),
+            ],
+            selected: {_iaModo},
+            onSelectionChanged: _iaGerandoMusica || _iaCover
+                ? null
+                : (selecao) => setState(() => _iaModo = selecao.first),
+          ),
+          const SizedBox(height: 12),
+          Text(_t.aiLetras, style: Theme.of(context).textTheme.labelLarge),
+          const SizedBox(height: 6),
+          TextField(
+            controller: _iaLetrasController,
+            decoration: InputDecoration(
+              hintText: _t.aiLetrasDica,
+              border: const OutlineInputBorder(),
+            ),
+            maxLines: 6,
+            minLines: 3,
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _iaConceitoController,
+            decoration: InputDecoration(
+              labelText: _t.aiConceito,
+              hintText: _t.aiConceitoDica,
+              border: const OutlineInputBorder(),
+              isDense: true,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  initialValue: _iaIdiomaLetra,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: _t.aiIdioma,
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: [
+                    for (final idioma in iaIdiomasLetra)
+                      DropdownMenuItem(
+                        value: idioma.$1,
+                        child: Text(_textos.ingles ? idioma.$1 : idioma.$2),
+                      ),
+                  ],
+                  onChanged: _iaGerandoLetra
+                      ? null
+                      : (valor) {
+                          if (valor != null) {
+                            setState(() => _iaIdiomaLetra = valor);
+                          }
+                        },
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.tonalIcon(
+                onPressed: ocupado ? null : _gerarLetraIa,
+                icon: _iaGerandoLetra
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.edit_note),
+                label: Text(_t.aiGerarLetra),
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          onPressed: _iaGerandoMusica ? null : _gerarMusicaIa,
+          icon: _iaGerandoMusica
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.auto_awesome),
+          label: Text(_t.aiGerar),
+        ),
+        if (_iaGerandoMusica || _iaStatus.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          if (_iaGerandoMusica) const LinearProgressIndicator(),
+          if (_iaStatus.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                _iaStatus,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+        ],
+        if (_iaErro != null) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: cor.errorContainer,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              _iaErro!,
+              style: TextStyle(color: cor.onErrorContainer),
+            ),
+          ),
+        ],
+        if (_iaResultados.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Text(_t.aiResultado, style: Theme.of(context).textTheme.labelLarge),
+          const SizedBox(height: 6),
+          for (var i = _iaResultados.length - 1; i >= 0; i--)
+            Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                leading: const Icon(Icons.auto_awesome),
+                title: Text(
+                  _iaResultados[i].$1,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: IconButton(
+                  tooltip: _t.tocar,
+                  icon: const Icon(Icons.play_circle),
+                  onPressed: () =>
+                      _tocarIa(_iaResultados[i].$1, _iaResultados[i].$2),
+                ),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _reconhecerMusica() async {
+    if (_ouvindo || _identificando) return;
+    setState(() {
+      _ouvindo = true;
+      _identificando = false;
+      _reconhecida = null;
+      _erroReconhecer = null;
+    });
+    try {
+      final resultado = await _reconhecedor.reconhecer(
+        segundos: 6,
+        aoProcessar: () {
+          if (!mounted) return;
+          setState(() {
+            _ouvindo = false;
+            _identificando = true;
+          });
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _ouvindo = false;
+        _identificando = false;
+        _reconhecida = resultado;
+        if (resultado == null) _erroReconhecer = _t.musicaNaoReconhecida;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      final mensagem = e.toString();
+      setState(() {
+        _ouvindo = false;
+        _identificando = false;
+        _erroReconhecer = mensagem.contains('permiss')
+            ? _t.permissaoMicrofone
+            : _t.erroReconhecer(mensagem);
+      });
+    }
+  }
+
+  void _buscarNoYouTubeMusic() {
+    final reconhecida = _reconhecida;
+    if (reconhecida == null) return;
+    final consulta = '${reconhecida.titulo} ${reconhecida.artista}'.trim();
+    _buscaYouTubeMusicController.text = consulta;
+    setState(() => _aba = 7);
+    _carregarYouTubeMusic(consulta);
+  }
+
+  Widget _abaReconhecer() {
+    final cor = Theme.of(context).colorScheme;
+    final ocupado = _ouvindo || _identificando;
+    final reconhecida = _reconhecida;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+      children: [
+        Center(
+          child: Column(
+            children: [
+              SizedBox(
+                width: 120,
+                height: 120,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    shape: const CircleBorder(),
+                    padding: EdgeInsets.zero,
+                  ),
+                  onPressed: ocupado ? null : _reconhecerMusica,
+                  child: Icon(
+                    _ouvindo ? Icons.graphic_eq : Icons.mic,
+                    size: 48,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (_ouvindo) ...[
+                const CircularProgressIndicator(),
+                const SizedBox(height: 10),
+                Text(_t.ouvindo, textAlign: TextAlign.center),
+              ] else if (_identificando) ...[
+                const CircularProgressIndicator(),
+                const SizedBox(height: 10),
+                Text(_t.identificando, textAlign: TextAlign.center),
+              ] else
+                Text(_t.toqueParaReconhecer, textAlign: TextAlign.center),
+              if (_erroReconhecer != null) ...[
+                const SizedBox(height: 16),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: cor.errorContainer,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    _erroReconhecer!,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: cor.onErrorContainer),
+                  ),
+                ),
+              ],
+              if (reconhecida != null) ...[
+                const SizedBox(height: 20),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      children: [
+                        if (reconhecida.capa.isNotEmpty)
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: Image.network(
+                              reconhecida.capa,
+                              width: 180,
+                              height: 180,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => const SizedBox(
+                                width: 180,
+                                height: 180,
+                                child: Center(
+                                  child: Icon(Icons.music_note, size: 64),
+                                ),
+                              ),
+                            ),
+                          )
+                        else
+                          const Icon(Icons.music_note, size: 64),
+                        const SizedBox(height: 12),
+                        Text(
+                          reconhecida.titulo,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                        if (reconhecida.artista.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            reconhecida.artista,
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
+                        if (reconhecida.album.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            reconhecida.album,
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: cor.onSurfaceVariant),
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: _reconhecerMusica,
+                              icon: const Icon(Icons.mic),
+                              label: Text(_t.ouvirDeNovo),
+                            ),
+                            FilledButton.icon(
+                              onPressed: _buscarNoYouTubeMusic,
+                              icon: const Icon(Icons.search),
+                              label: Text(_t.buscarNoYouTube),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   void _abrirAgoraTocando() {
     if (_itemAtual == null || _telaCheia) return;
     setState(() {
@@ -2709,7 +3149,13 @@ class _PlayerPageState extends State<PlayerPage> {
                     ).textTheme.bodyMedium?.copyWith(color: cor.onSurfaceVariant),
                   ),
                 ],
-                const SizedBox(height: 16),
+                const SizedBox(height: 4),
+                TextButton.icon(
+                  onPressed: _aoVivo ? null : () => _abrirLetras(item),
+                  icon: const Icon(Icons.lyrics_outlined, size: 18),
+                  label: Text(_t.letras),
+                ),
+                const SizedBox(height: 8),
                 if (!_aoVivo) _sliderReproducao(),
                 const SizedBox(height: 8),
                 _botoesControle(grande: true),
@@ -2717,6 +3163,19 @@ class _PlayerPageState extends State<PlayerPage> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  void _abrirLetras(MediaItem item) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _PainelLetras(
+        item: item,
+        textos: _textos,
+        cache: _cacheLetras,
       ),
     );
   }
@@ -2885,6 +3344,158 @@ class _PlayerPageState extends State<PlayerPage> {
             ),
             if (!_aoVivo) _sliderReproducao(),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PainelLetras extends StatefulWidget {
+  const _PainelLetras({
+    required this.item,
+    required this.textos,
+    required this.cache,
+  });
+
+  final MediaItem item;
+  final Textos textos;
+  final Map<String, Letras?> cache;
+
+  @override
+  State<_PainelLetras> createState() => _PainelLetrasState();
+}
+
+class _PainelLetrasState extends State<_PainelLetras> {
+  Letras? _letras;
+  bool _carregando = true;
+  String? _erro;
+
+  Textos get _t => widget.textos;
+
+  String get _chave =>
+      '${widget.item.id}|${widget.item.title}|${widget.item.artist ?? ''}';
+
+  @override
+  void initState() {
+    super.initState();
+    _carregar();
+  }
+
+  Future<void> _carregar() async {
+    if (widget.cache.containsKey(_chave)) {
+      setState(() {
+        _letras = widget.cache[_chave];
+        _carregando = false;
+        _erro = _letras == null ? _t.nenhumaLetra : null;
+      });
+      return;
+    }
+    setState(() {
+      _carregando = true;
+      _erro = null;
+    });
+    try {
+      final resultado = await buscarLetras(
+        widget.item.title,
+        widget.item.artist ?? '',
+      );
+      if (!mounted) return;
+      widget.cache[_chave] = resultado;
+      setState(() {
+        _letras = resultado;
+        _carregando = false;
+        if (resultado == null) _erro = _t.nenhumaLetra;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _carregando = false;
+        _erro = _t.erroLetras(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cor = Theme.of(context).colorScheme;
+    final alturaMaxima = MediaQuery.of(context).size.height * 0.8;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: alturaMaxima),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.item.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        if ((widget.item.artist ?? '').isNotEmpty)
+                          Text(
+                            widget.item.artist!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: cor.onSurfaceVariant),
+                          ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: _t.fechar,
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+              const Divider(height: 16),
+              if (_carregando)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 32),
+                  child: Column(
+                    children: [
+                      const CircularProgressIndicator(),
+                      const SizedBox(height: 12),
+                      Text(_t.carregandoLetras),
+                    ],
+                  ),
+                )
+              else if (_erro != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 24),
+                  child: Column(
+                    children: [
+                      Text(_erro!, textAlign: TextAlign.center),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: _carregar,
+                        icon: const Icon(Icons.refresh),
+                        label: Text(_t.buscarLetras),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      _letras?.texto ?? '',
+                      style: const TextStyle(height: 1.5),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

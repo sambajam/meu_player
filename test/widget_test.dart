@@ -1,7 +1,11 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:meu_player/fontes.dart';
+import 'package:meu_player/ia_musica.dart';
+import 'package:meu_player/reconhecimento.dart';
 import 'package:meu_player/main.dart';
 
 void main() {
@@ -88,64 +92,76 @@ void main() {
     );
   });
 
-  test('lê faixas do JioSaavn e ignora entradas inválidas', () {
-    const corpo = '''
-    {
-      "success": true,
-      "data": {
-        "total": 3,
-        "results": [
-          {
-            "id": "rjkrTnma",
-            "name": "Kesariya (From &quot;Brahmastra&quot;)",
-            "duration": 268,
-            "image": [
-              {"quality": "50x50", "url": "https://exemplo.com/50.jpg"},
-              {"quality": "500x500", "url": "https://exemplo.com/500.jpg"}
-            ],
-            "artists": {"primary": [{"name": "Pritam"}, {"name": "Arijit Singh"}]},
-            "downloadUrl": [
-              {"quality": "96kbps", "url": "https://exemplo.com/96.mp4"},
-              {"quality": "320kbps", "url": "https://exemplo.com/320.mp4"}
-            ]
-          },
-          {"id": "", "name": "Sem id", "downloadUrl": [{"quality": "320kbps", "url": "https://exemplo.com/a.mp4"}]},
-          {"id": "SEMURL", "name": "Sem áudio", "downloadUrl": []},
-          {"id": "SIMPLES", "name": "Simples", "downloadUrl": [{"quality": "160kbps", "url": "https://exemplo.com/160.mp4"}]}
-        ]
-      }
-    }
-    ''';
-    final faixas = parsearFaixasJioSaavn(corpo);
-    expect(faixas.length, 2);
-    expect(faixas[0].id, 'rjkrTnma');
-    expect(faixas[0].titulo, 'Kesariya (From "Brahmastra")');
-    expect(faixas[0].artista, 'Pritam, Arijit Singh');
-    expect(faixas[0].duracaoSegundos, 268);
-    expect(faixas[0].capa, 'https://exemplo.com/500.jpg');
-    expect(faixas[0].url, 'https://exemplo.com/320.mp4');
-    expect(
-      faixas[0].tituloComArtista,
-      'Kesariya (From "Brahmastra") — Pritam, Arijit Singh',
-    );
-    expect(faixas[1].id, 'SIMPLES');
-    expect(faixas[1].artista, '');
-    expect(faixas[1].tituloComArtista, 'Simples');
-    expect(faixas[1].duracaoSegundos, 0);
-    expect(faixas[1].capa, '');
-    expect(faixas[1].url, 'https://exemplo.com/160.mp4');
-    expect(parsearFaixasJioSaavn('[]'), isEmpty);
-    expect(parsearFaixasJioSaavn('{"data": "erro"}'), isEmpty);
-    expect(parsearFaixasJioSaavn('{"data": {"results": "erro"}}'), isEmpty);
+  test('lê letras do LRCLIB e ignora instrumentais e vazias', () {
+    const corpo = """
+    [
+      {"id": 1, "instrumental": false, "plainLyrics": "Linha 1\\nLinha 2", "syncedLyrics": "[00:01.00] Linha 1"},
+      {"id": 2, "instrumental": true, "plainLyrics": "Sem letra"},
+      {"id": 3, "instrumental": false, "plainLyrics": "", "syncedLyrics": "[00:01.00] Só sincronizada\\n[00:02.00] Outra"},
+      {"id": 4, "instrumental": false, "plainLyrics": "", "syncedLyrics": ""}
+    ]
+    """;
+    final letras = parsearLetrasLrclib(corpo);
+    expect(letras.length, 2);
+    expect(letras[0].texto, 'Linha 1\nLinha 2');
+    expect(letras[0].sincronizada, '[00:01.00] Linha 1');
+    expect(letras[1].texto, 'Só sincronizada\nOutra');
+    expect(parsearLetrasLrclib('{}'), isEmpty);
+    expect(parsearLetrasLrclib('[]'), isEmpty);
+    expect(removerTemposLrc('[00:01.00] Oi\n[00:02.00] Tchau'), 'Oi\nTchau');
   });
 
-  test('monta a URL de busca do JioSaavn com espelhos', () {
-    expect(jioSaavnBuscaUrl, 'https://saavnx.vercel.app/api/search/songs');
+  test('lê letra do lyrics.ovh e remove o cabeçalho', () {
+    const corpo =
+        '{"lyrics": "Paroles de la chanson Yellow par Coldplay\\r\\nLook at the stars\\r\\nLook how they shine"}';
     expect(
-      jioSaavnEspelhos,
-      containsAll(['https://saavnx.vercel.app', 'https://saavn.sumit.co']),
+      parsearLetraLyricsOvh(corpo),
+      'Look at the stars\r\nLook how they shine',
     );
-    expect(jioSaavnTermoDestaque, 'top hits');
+    expect(parsearLetraLyricsOvh('[]'), '');
+    expect(parsearLetraLyricsOvh('{"erro": true}'), '');
+  });
+
+  test('monta as URLs das fontes de letras', () {
+    expect(lrclibBuscaUrl, 'https://lrclib.net/api/search');
+    expect(lyricsOvhUrl, 'https://api.lyrics.ovh/v1');
+  });
+
+  test('interpreta a resposta do Shazam', () {
+    const corpo = """
+    {
+      "matches": [],
+      "track": {
+        "key": "123",
+        "title": "Yellow",
+        "subtitle": "Coldplay",
+        "images": {"background": "https://exemplo.com/fundo.jpg", "coverart": "https://exemplo.com/capa.jpg", "coverarthq": "https://exemplo.com/capa-hq.jpg"},
+        "sections": [{"metadata": [{"title": "Album", "text": "Parachutes"}]}]
+      }
+    }
+    """;
+    final musica = parsearRespostaShazam(corpo);
+    expect(musica, isNotNull);
+    expect(musica!.titulo, 'Yellow');
+    expect(musica.artista, 'Coldplay');
+    expect(musica.album, 'Parachutes');
+    expect(musica.capa, 'https://exemplo.com/capa-hq.jpg');
+    expect(musica.tituloComArtista, 'Yellow — Coldplay');
+    expect(parsearRespostaShazam('{"matches": []}'), isNull);
+    expect(parsearRespostaShazam('[]'), isNull);
+  });
+
+  test('gera assinatura do Shazam e reamostra PCM de 44,1 kHz', () {
+    final pcm = Uint8List(16000 * 2);
+    final dados = ByteData.sublistView(pcm);
+    for (var i = 0; i < 16000; i++) {
+      dados.setInt16(i * 2, ((i % 200) - 100) * 200, Endian.little);
+    }
+    final assinatura = gerarAssinaturaShazam(pcm);
+    expect(assinatura, startsWith('data:audio/vnd.shazam.sig;base64,'));
+    final reamostrado = reamostrarPcm16(pcm, 44100, 16000);
+    expect(reamostrado.length, lessThan(pcm.length));
+    expect(reamostrado.length.isEven, isTrue);
   });
 
   test('lê faixas do Bandcamp e ignora entradas inválidas', () {
@@ -504,7 +520,7 @@ void main() {
   });
 
   testWidgets(
-    'Mostra o estado vazio e as abas Arquivos, Rádio, Audius, JioSaavn, Podcast, Acervo, Bandcamp e SoundCloud',
+    'Mostra o estado vazio e as abas de conteúdo',
     (tester) async {
       await tester.pumpWidget(const JamPlayerApp());
 
@@ -514,12 +530,14 @@ void main() {
       expect(find.text('Arquivos'), findsOneWidget);
       expect(find.text('Rádio'), findsOneWidget);
       expect(find.text('Audius'), findsOneWidget);
-      expect(find.text('JioSaavn'), findsOneWidget);
       expect(find.text('Podcast'), findsOneWidget);
       expect(find.text('Acervo'), findsOneWidget);
       expect(find.text('Bandcamp'), findsOneWidget);
       expect(find.text('SoundCloud'), findsOneWidget);
       expect(find.text('YouTube Music'), findsOneWidget);
+      expect(find.text('AI-Music'), findsOneWidget);
+      expect(find.text('Reconhecer'), findsOneWidget);
+      expect(iaIdiomasLetra, isNotEmpty);
       expect(find.byTooltip('Configurações'), findsOneWidget);
       expect(find.byTooltip('Buscar'), findsNothing);
     },

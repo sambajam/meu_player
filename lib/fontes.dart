@@ -11,13 +11,9 @@ const String itunesSearchUrl = 'https://itunes.apple.com/search';
 const String archiveSearchUrl = 'https://archive.org/advancedsearch.php';
 const String archiveMetadataUrl = 'https://archive.org/metadata';
 const String archiveDownloadUrl = 'https://archive.org/download';
-const String jioSaavnApiUrl = 'https://saavnx.vercel.app';
-const String jioSaavnBuscaUrl = '$jioSaavnApiUrl/api/search/songs';
-const List<String> jioSaavnEspelhos = [
-  'https://saavnx.vercel.app',
-  'https://saavn.sumit.co',
-];
-const String jioSaavnTermoDestaque = 'top hits';
+const String lrclibBuscaUrl = 'https://lrclib.net/api/search';
+const String lyricsOvhUrl = 'https://api.lyrics.ovh/v1';
+const String userAgentLetras = 'JamPlayer/1.0 (https://github.com)';
 const String bandcampBuscaUrl =
     'https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic';
 const String bandcampTermoDestaque = 'indie';
@@ -190,100 +186,6 @@ List<FaixaAudius> parsearFaixasAudius(String corpo) {
 
 String urlAudiusStream(String id) =>
     '$audiusApiUrl/tracks/$id/stream?app_name=$audiusAppName';
-
-class FaixaJioSaavn {
-  FaixaJioSaavn({
-    required this.id,
-    required this.titulo,
-    required this.artista,
-    required this.duracaoSegundos,
-    required this.capa,
-    required this.url,
-  });
-
-  final String id;
-  final String titulo;
-  final String artista;
-  final int duracaoSegundos;
-  final String capa;
-  final String url;
-
-  String get tituloComArtista =>
-      artista.isEmpty ? titulo : '$titulo — $artista';
-
-  Duration get duracao => Duration(seconds: duracaoSegundos);
-}
-
-String _escolherCapa(Map item) {
-  final imagens = item['image'];
-  if (imagens is String && imagens.startsWith('http')) return imagens.trim();
-  if (imagens is! List) return '';
-  var capa = '';
-  for (final imagem in imagens) {
-    if (imagem is! Map) continue;
-    final url = _texto(imagem['url']);
-    if (!url.startsWith('http')) continue;
-    final qualidade = _texto(imagem['quality']);
-    if (capa.isEmpty || qualidade == '500x500') capa = url;
-  }
-  return capa;
-}
-
-String _escolherDownload(Map item) {
-  final fontes = item['downloadUrl'] ?? item['downloadUrls'];
-  final lista = fontes is List ? fontes : (fontes is Map ? [fontes] : const []);
-  var url = '';
-  for (final fonte in lista) {
-    if (fonte is! Map) continue;
-    final endereco = _texto(fonte['url']);
-    if (!endereco.startsWith('http')) continue;
-    final qualidade = _texto(fonte['quality']).toLowerCase();
-    if (url.isEmpty || qualidade == '320kbps') url = endereco;
-  }
-  return url;
-}
-
-List<FaixaJioSaavn> parsearFaixasJioSaavn(String corpo) {
-  final dados = jsonDecode(corpo);
-  if (dados is! Map) return [];
-  final data = dados['data'];
-  if (data is! Map) return [];
-  final lista = data['results'];
-  if (lista is! List) return [];
-  final faixas = <FaixaJioSaavn>[];
-  for (final item in lista) {
-    if (item is! Map) continue;
-    final id = _texto(item['id']);
-    final titulo = _decodificarEntidades(_texto(item['name'] ?? item['title']));
-    final url = _escolherDownload(item);
-    if (id.isEmpty || titulo.isEmpty || url.isEmpty) continue;
-    final artistas = item['artists'];
-    final primarios = artistas is Map ? artistas['primary'] : null;
-    final nomes = <String>[];
-    if (primarios is List) {
-      for (final artista in primarios) {
-        if (artista is! Map) continue;
-        final nome = _decodificarEntidades(_texto(artista['name']));
-        if (nome.isNotEmpty) nomes.add(nome);
-      }
-    }
-    final duracaoBruta = item['duration'];
-    final duracao = duracaoBruta is num
-        ? duracaoBruta.toInt()
-        : int.tryParse('$duracaoBruta') ?? 0;
-    faixas.add(
-      FaixaJioSaavn(
-        id: id,
-        titulo: titulo,
-        artista: nomes.join(', '),
-        duracaoSegundos: duracao < 0 ? 0 : duracao,
-        capa: _escolherCapa(item),
-        url: url,
-      ),
-    );
-  }
-  return faixas;
-}
 
 class FaixaBandcamp {
   FaixaBandcamp({
@@ -864,6 +766,52 @@ String idiomaConteudo(String codigo) {
     'pa': 'punjabi',
   };
   return mapa[codigo] ?? '';
+}
+
+class Letras {
+  Letras({required this.texto, this.sincronizada = ''});
+
+  final String texto;
+  final String sincronizada;
+}
+
+String removerTemposLrc(String lrc) {
+  final linhas = <String>[];
+  for (final linha in lrc.split('\n')) {
+    final limpa = linha.replaceAll(RegExp(r'\[[^\]]*\]'), '').trim();
+    if (limpa.isNotEmpty) linhas.add(limpa);
+  }
+  return linhas.join('\n');
+}
+
+List<Letras> parsearLetrasLrclib(String corpo) {
+  final dados = jsonDecode(corpo);
+  if (dados is! List) return [];
+  final lista = <Letras>[];
+  for (final item in dados) {
+    if (item is! Map) continue;
+    if (item['instrumental'] == true) continue;
+    final texto = _texto(item['plainLyrics']);
+    final sincronizada = _texto(item['syncedLyrics']);
+    if (texto.isEmpty && sincronizada.isEmpty) continue;
+    lista.add(
+      Letras(
+        texto: texto.isNotEmpty ? texto : removerTemposLrc(sincronizada),
+        sincronizada: sincronizada,
+      ),
+    );
+  }
+  return lista;
+}
+
+String parsearLetraLyricsOvh(String corpo) {
+  final dados = jsonDecode(corpo);
+  if (dados is! Map) return '';
+  final letra = _texto(dados['lyrics']);
+  return letra.replaceFirst(
+    RegExp(r'^\s*Paroles de.*?\r?\n', caseSensitive: false),
+    '',
+  ).trim();
 }
 
 class Filtros {
