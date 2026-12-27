@@ -11,10 +11,38 @@ const String itunesSearchUrl = 'https://itunes.apple.com/search';
 const String archiveSearchUrl = 'https://archive.org/advancedsearch.php';
 const String archiveMetadataUrl = 'https://archive.org/metadata';
 const String archiveDownloadUrl = 'https://archive.org/download';
-const String jioSaavnApiUrl = 'https://saavn.sumit.co';
+const String jioSaavnApiUrl = 'https://saavnx.vercel.app';
 const String jioSaavnBuscaUrl = '$jioSaavnApiUrl/api/search/songs';
+const List<String> jioSaavnEspelhos = [
+  'https://saavnx.vercel.app',
+  'https://saavn.sumit.co',
+];
 const String jioSaavnTermoDestaque = 'top hits';
+const String bandcampBuscaUrl =
+    'https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic';
+const String bandcampTermoDestaque = 'indie';
+const String soundCloudBaseUrl = 'https://soundcloud.com';
+const String soundCloudApiUrl = 'https://api-v2.soundcloud.com';
+const String soundCloudTermoDestaque = 'lofi';
+const String youtubeMusicBuscaUrl =
+    'https://music.youtube.com/youtubei/v1/search';
+const String youtubeMusicPlayerUrl =
+    'https://www.youtube.com/youtubei/v1/player';
+const String youtubeMusicTermoDestaque = 'top hits';
+const String youtubeMusicClientVersion = '1.20240101.00.00';
+const String youtubeMusicSongsParams = 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D';
+const String youtubeIosClientVersion = '20.10.4';
+const String youtubeIosUserAgent =
+    'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_2_1 like '
+    'Mac OS X;) ';
+const String youtubeVrClientVersion = '1.60.19';
+const String youtubeVrUserAgent =
+    'com.google.android.apps.youtube.vr.oculus/1.60.19 '
+    '(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip';
 const String userAgentApp = 'JamPlayer/1.0';
+const String userAgentNavegador =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
+    'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 
 String _decodificarEntidades(String texto) => texto
     .replaceAll('&quot;', '"')
@@ -253,6 +281,142 @@ List<FaixaJioSaavn> parsearFaixasJioSaavn(String corpo) {
   return faixas;
 }
 
+class FaixaBandcamp {
+  FaixaBandcamp({
+    required this.id,
+    required this.titulo,
+    required this.artista,
+    required this.album,
+    required this.capa,
+    required this.paginaUrl,
+  });
+
+  final String id;
+  final String titulo;
+  final String artista;
+  final String album;
+  final String capa;
+  final String paginaUrl;
+
+  String get tituloComArtista =>
+      artista.isEmpty ? titulo : '$titulo — $artista';
+}
+
+List<FaixaBandcamp> parsearFaixasBandcamp(String corpo) {
+  final dados = jsonDecode(corpo);
+  if (dados is! Map) return [];
+  final auto = dados['auto'];
+  final lista = auto is Map ? auto['results'] : null;
+  if (lista is! List) return [];
+  final faixas = <FaixaBandcamp>[];
+  for (final item in lista) {
+    if (item is! Map) continue;
+    if (_texto(item['type']) != 't') continue;
+    final titulo = _decodificarEntidades(_texto(item['name']));
+    if (titulo.isEmpty) continue;
+    var pagina = _texto(item['item_url_path']);
+    if (pagina.isEmpty) pagina = _texto(item['url']);
+    final duplo = pagina.lastIndexOf('https://');
+    if (duplo > 0) pagina = pagina.substring(duplo);
+    if (!pagina.startsWith('http')) continue;
+    final id = _texto(item['id']);
+    var capa = _texto(item['img']);
+    if (capa.startsWith('http')) {
+      capa = capa.replaceAll('_3.jpg', '_10.jpg');
+    }
+    faixas.add(
+      FaixaBandcamp(
+        id: id.isNotEmpty ? id : pagina,
+        titulo: titulo,
+        artista: _texto(item['band_name']),
+        album: _texto(item['album_name']),
+        capa: capa.startsWith('http') ? capa : '',
+        paginaUrl: pagina,
+      ),
+    );
+  }
+  return faixas;
+}
+
+class FaixaSoundCloud {
+  FaixaSoundCloud({
+    required this.id,
+    required this.titulo,
+    required this.artista,
+    required this.duracaoSegundos,
+    required this.capa,
+    required this.previa,
+  });
+
+  final String id;
+  final String titulo;
+  final String artista;
+  final int duracaoSegundos;
+  final String capa;
+  final bool previa;
+
+  String get tituloComArtista =>
+      artista.isEmpty ? titulo : '$titulo — $artista';
+
+  Duration get duracao => Duration(seconds: duracaoSegundos);
+}
+
+String _capaSoundCloud(Object? arte) {
+  var url = _texto(arte);
+  if (!url.startsWith('http')) return '';
+  url = url.replaceAll('-large.', '-t500x500.');
+  url = url.replaceAll('-t300x300.', '-t500x500.');
+  return url;
+}
+
+List<FaixaSoundCloud> parsearFaixasSoundCloud(String corpo) {
+  final dados = jsonDecode(corpo);
+  if (dados is! Map) return [];
+  final lista = dados['collection'];
+  if (lista is! List) return [];
+  final faixas = <FaixaSoundCloud>[];
+  for (final item in lista) {
+    if (item is! Map) continue;
+    final tipo = _texto(item['kind']);
+    if (tipo.isNotEmpty && tipo != 'track') continue;
+    if (item['streamable'] == false) continue;
+    final id = _texto(item['id']);
+    final titulo = _decodificarEntidades(_texto(item['title']));
+    if (id.isEmpty || titulo.isEmpty) continue;
+    final usuario = item['user'];
+    final artista = usuario is Map ? _texto(usuario['username']) : '';
+    final media = item['media'];
+    final transcodings = media is Map ? media['transcodings'] : null;
+    var temCompleta = false;
+    if (transcodings is List) {
+      for (final transcoding in transcodings) {
+        if (transcoding is Map && transcoding['snipped'] != true) {
+          temCompleta = true;
+          break;
+        }
+      }
+    }
+    final duracaoBruta = temCompleta
+        ? (item['full_duration'] ?? item['duration'])
+        : item['duration'];
+    final duracaoMs = duracaoBruta is num
+        ? duracaoBruta.toInt()
+        : int.tryParse('$duracaoBruta') ?? 0;
+    final duracao = duracaoMs ~/ 1000;
+    faixas.add(
+      FaixaSoundCloud(
+        id: id,
+        titulo: titulo,
+        artista: artista,
+        duracaoSegundos: duracao < 0 ? 0 : duracao,
+        capa: _capaSoundCloud(item['artwork_url']),
+        previa: !temCompleta,
+      ),
+    );
+  }
+  return faixas;
+}
+
 class Podcast {
   Podcast({
     required this.id,
@@ -293,6 +457,26 @@ List<Podcast> parsearPodcasts(String corpo) {
     );
   }
   return podcasts;
+}
+
+String extrairStreamBandcamp(String html) {
+  final padrao = RegExp(r'data-audiourl="([^"]+)"');
+  for (final encontrado in padrao.allMatches(html)) {
+    final texto = encontrado
+        .group(1)!
+        .replaceAll('&quot;', '"')
+        .replaceAll('&amp;', '&');
+    try {
+      final dados = jsonDecode(texto);
+      if (dados is Map) {
+        final url = _texto(dados['mp3-128']);
+        if (url.startsWith('http')) return url;
+      }
+    } catch (_) {
+      continue;
+    }
+  }
+  return '';
 }
 
 class EpisodioPodcast {
@@ -483,4 +667,237 @@ String formatarDuracao(Duration? duracao) {
   final minutos = duracao.inMinutes;
   final segundos = duracao.inSeconds.remainder(60);
   return '$minutos:${segundos.toString().padLeft(2, '0')}';
+}
+
+class FaixaYouTubeMusic {
+  FaixaYouTubeMusic({
+    required this.id,
+    required this.titulo,
+    required this.artista,
+    required this.album,
+    required this.duracaoSegundos,
+    required this.capa,
+  });
+
+  final String id;
+  final String titulo;
+  final String artista;
+  final String album;
+  final int duracaoSegundos;
+  final String capa;
+
+  String get tituloComArtista =>
+      artista.isEmpty ? titulo : '$titulo — $artista';
+
+  Duration get duracao => Duration(seconds: duracaoSegundos);
+}
+
+String _textoColunaYouTube(Object? coluna) {
+  if (coluna is! Map) return '';
+  final conteudo = coluna['musicResponsiveListItemFlexColumnRenderer'];
+  if (conteudo is! Map) return '';
+  final texto = conteudo['text'];
+  if (texto is! Map) return '';
+  final runs = texto['runs'];
+  if (runs is List) {
+    return runs
+        .whereType<Map>()
+        .map((run) => _texto(run['text']))
+        .where((parte) => parte.isNotEmpty)
+        .join();
+  }
+  return _texto(texto['simpleText']);
+}
+
+FaixaYouTubeMusic? _lerFaixaYouTube(Map renderer) {
+  final colunas = renderer['flexColumns'];
+  final titulo = colunas is List && colunas.isNotEmpty
+      ? _textoColunaYouTube(colunas[0])
+      : '';
+  if (titulo.isEmpty) return null;
+  var id = '';
+  final dadosItem = renderer['playlistItemData'];
+  if (dadosItem is Map) id = _texto(dadosItem['videoId']);
+  if (id.isEmpty) {
+    final encontrado = RegExp(
+      r'"videoId":"([A-Za-z0-9_-]{11})"',
+    ).firstMatch(jsonEncode(renderer));
+    if (encontrado != null) id = encontrado.group(1) ?? '';
+  }
+  if (id.isEmpty) return null;
+  final detalhes = <String>[];
+  if (colunas is List && colunas.length > 1) {
+    final segunda = _textoColunaYouTube(colunas[1]);
+    detalhes.addAll(
+      segunda
+          .split('•')
+          .map((parte) => parte.trim())
+          .where((parte) => parte.isNotEmpty),
+    );
+  }
+  var duracao = 0;
+  String artista = '';
+  String album = '';
+  for (final parte in detalhes) {
+    if (RegExp(r'^\d+(\.?:\d+)+$').hasMatch(parte)) {
+      duracao = parsearDuracaoEmSegundos(parte);
+      continue;
+    }
+    if (artista.isEmpty) {
+      artista = parte;
+    } else if (album.isEmpty) {
+      album = parte;
+    }
+  }
+  var capa = '';
+  final thumbnail = renderer['thumbnail'];
+  if (thumbnail is Map) {
+    final musicThumb = thumbnail['musicThumbnailRenderer'];
+    if (musicThumb is Map) {
+      final thumb = musicThumb['thumbnail'];
+      final thumbnails = thumb is Map ? thumb['thumbnails'] : null;
+      if (thumbnails is List) {
+        for (final item in thumbnails) {
+          if (item is! Map) continue;
+          final url = _texto(item['url']);
+          if (url.startsWith('http')) capa = url;
+        }
+      }
+    }
+  }
+  if (capa.isEmpty) capa = 'https://i.ytimg.com/vi/$id/hqdefault.jpg';
+  return FaixaYouTubeMusic(
+    id: id,
+    titulo: titulo,
+    artista: artista,
+    album: album,
+    duracaoSegundos: duracao,
+    capa: capa,
+  );
+}
+
+List<FaixaYouTubeMusic> parsearFaixasYouTubeMusic(String corpo) {
+  final dados = jsonDecode(corpo);
+  final faixas = <FaixaYouTubeMusic>[];
+  final vistos = <String>{};
+  void visitar(Object? no) {
+    if (no is Map) {
+      final renderer = no['musicResponsiveListItemRenderer'];
+      if (renderer is Map) {
+        final faixa = _lerFaixaYouTube(renderer);
+        if (faixa != null && vistos.add(faixa.id)) faixas.add(faixa);
+        return;
+      }
+      for (final valor in no.values) {
+        visitar(valor);
+      }
+    } else if (no is List) {
+      for (final valor in no) {
+        visitar(valor);
+      }
+    }
+  }
+
+  visitar(dados);
+  return faixas;
+}
+
+String extrairAudioYouTube(String corpo) {
+  final dados = jsonDecode(corpo);
+  if (dados is! Map) return '';
+  final streaming = dados['streamingData'];
+  if (streaming is! Map) return '';
+  final candidatos = <(int, String)>[];
+  void considerar(Object? lista) {
+    if (lista is! List) return;
+    for (final item in lista) {
+      if (item is! Map) continue;
+      final mime = _texto(item['mimeType']);
+      if (!mime.startsWith('audio/')) continue;
+      final url = _texto(item['url']);
+      if (!url.startsWith('http')) continue;
+      final itag = item['itag'] is num ? (item['itag'] as num).toInt() : 0;
+      final bitrate = item['bitrate'] is num
+          ? (item['bitrate'] as num).toInt()
+          : 0;
+      var pontuacao = bitrate ~/ 1000;
+      if (mime.contains('mp4')) pontuacao += 500;
+      if (itag == 140) pontuacao += 1000;
+      candidatos.add((pontuacao, url));
+    }
+  }
+
+  considerar(streaming['adaptiveFormats']);
+  considerar(streaming['formats']);
+  if (candidatos.isEmpty) return '';
+  candidatos.sort((a, b) => b.$1.compareTo(a.$1));
+  return candidatos.first.$2;
+}
+
+String? parsearProximaSoundCloud(String corpo) {
+  final dados = jsonDecode(corpo);
+  if (dados is! Map) return null;
+  final proxima = _texto(dados['next_href']);
+  if (!proxima.startsWith('http')) return null;
+  return proxima;
+}
+
+String idiomaJioSaavn(String codigo) {
+  const mapa = <String, String>{
+    'pt': 'portuguese',
+    'en': 'english',
+    'hi': 'hindi',
+    'es': 'spanish',
+    'fr': 'french',
+    'de': 'german',
+    'it': 'italian',
+    'ja': 'japanese',
+    'ko': 'korean',
+    'ar': 'arabic',
+    'bn': 'bengali',
+    'ta': 'tamil',
+    'te': 'telugu',
+    'pa': 'punjabi',
+  };
+  return mapa[codigo] ?? '';
+}
+
+String idiomaRadioBrowser(String codigo) {
+  const mapa = <String, String>{
+    'pt': 'portuguese',
+    'en': 'english',
+    'hi': 'hindi',
+    'es': 'spanish',
+    'fr': 'french',
+    'de': 'german',
+    'it': 'italian',
+    'ja': 'japanese',
+    'ko': 'korean',
+    'ar': 'arabic',
+  };
+  return mapa[codigo] ?? '';
+}
+
+class Filtros {
+  String regiao = '';
+  String idioma = '';
+  String genero = '';
+  String ano = '';
+
+  Filtros();
+
+  Filtros.copia(Filtros outro)
+    : regiao = outro.regiao,
+      idioma = outro.idioma,
+      genero = outro.genero,
+      ano = outro.ano;
+
+  bool get vazio =>
+      regiao.isEmpty && idioma.isEmpty && genero.isEmpty && ano.isEmpty;
+
+  bool eIgual(Filtros outro) =>
+      regiao == outro.regiao &&
+      idioma == outro.idioma &&
+      genero == outro.genero &&
+      ano == outro.ano;
 }

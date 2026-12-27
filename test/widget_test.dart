@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:meu_player/fontes.dart';
@@ -138,9 +139,235 @@ void main() {
     expect(parsearFaixasJioSaavn('{"data": {"results": "erro"}}'), isEmpty);
   });
 
-  test('monta a URL de busca do JioSaavn', () {
-    expect(jioSaavnBuscaUrl, 'https://saavn.sumit.co/api/search/songs');
+  test('monta a URL de busca do JioSaavn com espelhos', () {
+    expect(jioSaavnBuscaUrl, 'https://saavnx.vercel.app/api/search/songs');
+    expect(
+      jioSaavnEspelhos,
+      containsAll(['https://saavnx.vercel.app', 'https://saavn.sumit.co']),
+    );
     expect(jioSaavnTermoDestaque, 'top hits');
+  });
+
+  test('lê faixas do Bandcamp e ignora entradas inválidas', () {
+    const corpo = '''
+    {
+      "auto": {
+        "results": [
+          {
+            "type": "t",
+            "id": 3724332189,
+            "name": "If You Say the Word &amp; More",
+            "band_name": "Radiohead",
+            "album_name": "KID A MNESIA",
+            "item_url_path": "https://radiohead.bandcamp.com/track/if-you-say-the-word",
+            "img": "https://f4.bcbits.com/img/3185643660_3.jpg"
+          },
+          {
+            "type": "a",
+            "id": 1,
+            "name": "Álbum",
+            "band_name": "Artista",
+            "item_url_path": "https://artista.bandcamp.com/album/album",
+            "img": "https://f4.bcbits.com/img/1_3.jpg"
+          },
+          {"type": "t", "id": 2, "name": "", "item_url_path": "https://x.bandcamp.com/track/y"},
+          {
+            "type": "t",
+            "id": 3,
+            "name": "Sem imagem",
+            "band_name": "",
+            "album_name": null,
+            "url": "https://x.bandcamp.comhttps://x.bandcamp.com/track/sem-imagem"
+          }
+        ]
+      }
+    }
+    ''';
+    final faixas = parsearFaixasBandcamp(corpo);
+    expect(faixas.length, 2);
+    expect(faixas[0].id, '3724332189');
+    expect(faixas[0].titulo, 'If You Say the Word & More');
+    expect(faixas[0].artista, 'Radiohead');
+    expect(faixas[0].album, 'KID A MNESIA');
+    expect(faixas[0].capa, 'https://f4.bcbits.com/img/3185643660_10.jpg');
+    expect(
+      faixas[0].paginaUrl,
+      'https://radiohead.bandcamp.com/track/if-you-say-the-word',
+    );
+    expect(
+      faixas[0].tituloComArtista,
+      'If You Say the Word & More — Radiohead',
+    );
+    expect(faixas[1].titulo, 'Sem imagem');
+    expect(faixas[1].artista, '');
+    expect(faixas[1].capa, '');
+    expect(faixas[1].paginaUrl, 'https://x.bandcamp.com/track/sem-imagem');
+    expect(parsearFaixasBandcamp('[]'), isEmpty);
+    expect(parsearFaixasBandcamp('{"auto": {}}'), isEmpty);
+  });
+
+  test('extrai o stream MP3 da página do Bandcamp', () {
+    const html = '''
+    <div data-audiourl="{&quot;mp3-128&quot;:&quot;https://bandcamp.com/stream_redirect?enc=mp3-128&amp;track_id=1&amp;t=abc&quot;}"></div>
+    ''';
+    expect(
+      extrairStreamBandcamp(html),
+      'https://bandcamp.com/stream_redirect?enc=mp3-128&track_id=1&t=abc',
+    );
+    expect(extrairStreamBandcamp('<div></div>'), '');
+  });
+
+  test('lê faixas do SoundCloud e marca prévias de 30s', () {
+    const corpo = '''
+    {
+      "collection": [
+        {
+          "kind": "track",
+          "id": 2444399448,
+          "title": "Faixa Completa",
+          "full_duration": 268863,
+          "duration": 268863,
+          "streamable": true,
+          "artwork_url": "https://i1.sndcdn.com/artworks-abc-large.png",
+          "user": {"username": "Artista A"},
+          "media": {"transcodings": [{"snipped": false, "url": "https://api-v2.soundcloud.com/media/x/hls"}]}
+        },
+        {
+          "kind": "track",
+          "id": 265069081,
+          "title": "Só Prévia",
+          "full_duration": 238640,
+          "duration": 30000,
+          "streamable": true,
+          "artwork_url": "https://i1.sndcdn.com/artworks-xyz-t300x300.jpg",
+          "user": null,
+          "media": {"transcodings": [{"snipped": true, "url": "https://api-v2.soundcloud.com/media/y/progressive"}]}
+        },
+        {"kind": "playlist", "id": 1, "title": "Lista"},
+        {"kind": "track", "id": 2, "title": "Sem stream", "streamable": false},
+        {"kind": "track", "id": "", "title": "Sem id"}
+      ]
+    }
+    ''';
+    final faixas = parsearFaixasSoundCloud(corpo);
+    expect(faixas.length, 2);
+    expect(faixas[0].id, '2444399448');
+    expect(faixas[0].titulo, 'Faixa Completa');
+    expect(faixas[0].artista, 'Artista A');
+    expect(faixas[0].duracaoSegundos, 268);
+    expect(faixas[0].previa, isFalse);
+    expect(faixas[0].capa, 'https://i1.sndcdn.com/artworks-abc-t500x500.png');
+    expect(faixas[0].tituloComArtista, 'Faixa Completa — Artista A');
+    expect(faixas[1].titulo, 'Só Prévia');
+    expect(faixas[1].artista, '');
+    expect(faixas[1].duracaoSegundos, 30);
+    expect(faixas[1].previa, isTrue);
+    expect(faixas[1].capa, 'https://i1.sndcdn.com/artworks-xyz-t500x500.jpg');
+    expect(parsearFaixasSoundCloud('[]'), isEmpty);
+    expect(parsearFaixasSoundCloud('{"collection": "erro"}'), isEmpty);
+  });
+
+  test('lê faixas do YouTube Music e ignora renderers inválidos', () {
+    const corpo = '''
+    {
+      "contents": {
+        "twoColumnSearchResultsRenderer": {
+          "primaryContents": {
+            "sectionListRenderer": {
+              "contents": [
+                {
+                  "musicShelfRenderer": {
+                    "contents": [
+                      {
+                        "musicResponsiveListItemRenderer": {
+                          "playlistItemData": {"videoId": "K3B8-klo5xc"},
+                          "thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [
+                            {"url": "https://i.ytimg.com/vi/K3B8-klo5xc/hqdefault.jpg", "width": 400, "height": 225}
+                          ]}}},
+                          "flexColumns": [
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Kesariya (Dance Mix)"}]}}},
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [
+                              {"text": "Sony Music India"},
+                              {"text": " • "},
+                              {"text": "Brahmastra"},
+                              {"text": " • "},
+                              {"text": "4:07"}
+                            ]}}}
+                          ]
+                        }
+                      },
+                      {
+                        "musicResponsiveListItemRenderer": {
+                          "flexColumns": [
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Sem id"}]}}}
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+    ''';
+    final faixas = parsearFaixasYouTubeMusic(corpo);
+    expect(faixas.length, 1);
+    expect(faixas[0].id, 'K3B8-klo5xc');
+    expect(faixas[0].titulo, 'Kesariya (Dance Mix)');
+    expect(faixas[0].artista, 'Sony Music India');
+    expect(faixas[0].album, 'Brahmastra');
+    expect(faixas[0].duracaoSegundos, 247);
+    expect(faixas[0].capa, 'https://i.ytimg.com/vi/K3B8-klo5xc/hqdefault.jpg');
+    expect(
+      faixas[0].tituloComArtista,
+      'Kesariya (Dance Mix) — Sony Music India',
+    );
+    expect(parsearFaixasYouTubeMusic('{}'), isEmpty);
+    expect(parsearFaixasYouTubeMusic('[]'), isEmpty);
+  });
+
+  test('escolhe o melhor áudio do player do YouTube Music', () {
+    const corpo = '''
+    {
+      "playabilityStatus": {"status": "OK"},
+      "streamingData": {
+        "adaptiveFormats": [
+          {"itag": 251, "mimeType": "audio/webm; codecs=opus", "bitrate": 136544, "url": "https://exemplo.com/251"},
+          {"itag": 140, "mimeType": "audio/mp4; codecs=mp4a.40.2", "bitrate": 130677, "url": "https://exemplo.com/140"},
+          {"itag": 137, "mimeType": "video/mp4", "bitrate": 2000000, "url": "https://exemplo.com/video"}
+        ]
+      }
+    }
+    ''';
+    expect(extrairAudioYouTube(corpo), 'https://exemplo.com/140');
+    expect(extrairAudioYouTube('{"streamingData": {}}'), '');
+    expect(extrairAudioYouTube('[]'), '');
+  });
+
+  test('lê a próxima página do SoundCloud e mapeia filtros', () {
+    expect(
+      parsearProximaSoundCloud(
+        '{"next_href": "https://api-v2.soundcloud.com/search/tracks?offset=30"}',
+      ),
+      'https://api-v2.soundcloud.com/search/tracks?offset=30',
+    );
+    expect(parsearProximaSoundCloud('{"collection": []}'), isNull);
+    expect(parsearProximaSoundCloud('{"next_href": null}'), isNull);
+    expect(idiomaJioSaavn('hi'), 'hindi');
+    expect(idiomaJioSaavn('pt'), 'portuguese');
+    expect(idiomaJioSaavn('xx'), '');
+    expect(idiomaRadioBrowser('en'), 'english');
+    final filtros = Filtros();
+    expect(filtros.vazio, isTrue);
+    filtros.genero = 'rock';
+    final copia = Filtros.copia(filtros);
+    expect(copia.eIgual(filtros), isTrue);
+    copia.ano = '2024';
+    expect(copia.eIgual(filtros), isFalse);
+    expect(filtros.vazio, isFalse);
   });
 
   test('lê podcasts da resposta do iTunes e ignora entradas sem feed', () {
@@ -277,7 +504,7 @@ void main() {
   });
 
   testWidgets(
-    'Mostra o estado vazio e as abas Arquivos, Rádio, Audius, JioSaavn, Podcast e Acervo',
+    'Mostra o estado vazio e as abas Arquivos, Rádio, Audius, JioSaavn, Podcast, Acervo, Bandcamp e SoundCloud',
     (tester) async {
       await tester.pumpWidget(const JamPlayerApp());
 
@@ -290,6 +517,37 @@ void main() {
       expect(find.text('JioSaavn'), findsOneWidget);
       expect(find.text('Podcast'), findsOneWidget);
       expect(find.text('Acervo'), findsOneWidget);
+      expect(find.text('Bandcamp'), findsOneWidget);
+      expect(find.text('SoundCloud'), findsOneWidget);
+      expect(find.text('YouTube Music'), findsOneWidget);
+      expect(find.byTooltip('Configurações'), findsOneWidget);
+      expect(find.byTooltip('Buscar'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Troca o idioma para inglês e mostra o botão de busca como ícone',
+    (tester) async {
+      await tester.pumpWidget(const JamPlayerApp());
+
+      await tester.tap(find.byIcon(Icons.settings_outlined));
+      await tester.pumpAndSettle();
+      expect(find.text('Idioma do aplicativo'), findsOneWidget);
+      expect(find.text('Filtros de conteúdo'), findsOneWidget);
+
+      await tester.tap(find.text('English'));
+      await tester.pumpAndSettle();
+      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('App language'), findsOneWidget);
+
+      await tester.tap(find.text('Apply filters'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Arquivos'), findsNothing);
+      expect(find.text('Files'), findsOneWidget);
+      expect(find.text('Radio'), findsOneWidget);
+      expect(find.text('Add music'), findsOneWidget);
+      expect(find.byTooltip('Settings'), findsOneWidget);
     },
   );
 }

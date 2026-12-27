@@ -12,6 +12,13 @@ Este é um app original. Não usa código, marca ou fontes de música de outros 
 - Aba **JioSaavn**: buscar e tocar músicas do catálogo do JioSaavn, em vários idiomas
 - Aba **Podcast**: buscar podcasts do mundo todo e tocar os episódios dos feeds RSS
 - Aba **Acervo**: buscar e tocar músicas e áudios abertos do Internet Archive
+- Aba **Bandcamp**: buscar e tocar músicas do Bandcamp (prévia pública de 128 kbps)
+- Aba **SoundCloud**: buscar e tocar músicas públicas do SoundCloud (algumas faixas tocam só uma prévia de 30s)
+- Aba **YouTube Music**: buscar e tocar músicas e vídeos musicais do YouTube Music
+- **Scroll infinito**: as listas carregam mais conteúdo ao rolar até o fim, enquanto houver resultados
+- **Capas maiores** nas listas de conteúdo
+- **Configurações** no canto superior direito: idioma do app (português ou inglês) e filtros de conteúdo por região, idioma, gênero e ano
+- **Busca ampla**: a caixa de busca ocupa a largura toda e o botão de buscar é um ícone
 - Reprodução em segundo plano: o áudio continua quando a tela é desligada ou o app vai para trás. Os controles aparecem na notificação (Android) e na tela de bloqueio (iOS)
 - Busca de estações, músicas e podcasts, com lista de destaques ao abrir a aba
 
@@ -19,13 +26,27 @@ Este é um app original. Não usa código, marca ou fontes de música de outros 
 
 - **Rádio**: usa a API pública e aberta [Radio Browser](https://www.radio-browser.info/). As estações são transmissões públicas e legais de rádio na internet.
 - **Audius**: usa a API pública e gratuita [Audius](https://audius.co/), em `https://api.audius.co/v1`. Não precisa de chave de API nem de conta. O app se identifica como `JamPlayer` no parâmetro `app_name`, como a API pede. A busca usa `/tracks/search` e os destaques usam `/tracks/trending`; o áudio vem de `/tracks/{id}/stream`, que redireciona para o arquivo de áudio. As músicas pertencem aos artistas que as publicaram e seguem a licença de cada uma.
-- **JioSaavn**: usa a API pública não oficial [Saavn API](https://saavn.sumit.co/) (projeto aberto de Sumit Kolhe), em `https://saavn.sumit.co/api/search/songs`. Não precisa de chave nem de conta. A busca usa o parâmetro `query` e os destaques usam o termo `top hits`; o áudio vem no campo `downloadUrl` de cada resultado, na qualidade mais alta. As músicas pertencem aos artistas e gravadoras do catálogo do JioSaavn.
+- **JioSaavn**: usa APIs públicas não oficiais do JioSaavn, em `https://saavnx.vercel.app/api/search/songs` e, como reserva, `https://saavn.sumit.co/api/search/songs`. Não precisa de chave nem de conta. Se um servidor falhar (por exemplo, com erro 429 de limite de acesso), o app tenta o outro. A busca usa o parâmetro `query` e os destaques usam o termo `top hits`; o áudio vem no campo `downloadUrl` de cada resultado, na qualidade mais alta. As músicas pertencem aos artistas e gravadoras do catálogo do JioSaavn.
 - **Podcast**: usa a API pública [iTunes Search](https://itunes.apple.com/search) (Apple) para achar podcasts e o endereço do feed RSS de cada um. Os episódios são lidos do próprio feed RSS do podcast. Não precisa de chave nem de conta.
 - **Acervo**: usa a API pública do [Internet Archive](https://archive.org/), em `https://archive.org/advancedsearch.php` para a busca e `https://archive.org/metadata/{id}` para a lista de faixas. O áudio vem de `https://archive.org/download/{id}/{arquivo}`. Não precisa de chave.
+- **Bandcamp**: usa a busca pública interna do site (`https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic`). Ao tocar, o app abre a página da faixa e pega o link público de prévia MP3 de 128 kbps (`data-audiourl`). Não precisa de chave.
+- **SoundCloud**: usa a API pública da web (`https://api-v2.soundcloud.com`). O app lê a chave pública do player web do SoundCloud na hora da busca e renova a chave se ela expirar. As faixas com política de prévia tocam só 30 segundos e aparecem com o aviso "prévia de 30s". A paginação usa o `next_href` da resposta.
+- **YouTube Music**: usa a busca interna do YouTube Music (`https://music.youtube.com/youtubei/v1/search`, cliente `WEB_REMIX`) sem chave de API. Ao tocar, o app pede o áudio ao player (`https://www.youtube.com/youtubei/v1/player`, cliente `IOS` e, como reserva, `ANDROID_VR`), que devolve um endereço direto de áudio. O app escolhe o melhor áudio (itag 140, m4a). Não precisa de chave.
 
 O app não usa fontes nem APIs de apps de terceiros.
 
-A API do JioSaavn é um servidor público de terceiros, sem garantia de disponibilidade. Se ela sair do ar, a aba JioSaavn mostra um erro e as outras abas continuam funcionando.
+As APIs de JioSaavn, Bandcamp, SoundCloud e YouTube Music são servidores públicos de terceiros, sem garantia de disponibilidade. Se uma delas sair do ar, a aba mostra um erro e as outras abas continuam funcionando.
+
+### Filtros de conteúdo
+
+O botão de configurações (canto superior direito) abre o painel com o idioma do app e os filtros de região, idioma, gênero e ano. Os filtros valem para as próximas buscas e para a aba atual:
+
+- **Rádio**: país, idioma e gênero (tags da API).
+- **JioSaavn**: idioma da API e gênero/ano no termo de busca.
+- **YouTube Music**: região (`gl`), idioma (`hl`) e gênero/ano no termo.
+- **Audius, Bandcamp, SoundCloud**: gênero e ano entram no termo de busca.
+- **Acervo**: idioma, gênero (`subject`) e ano na consulta.
+- **Podcast**: região (loja de país do iTunes).
 
 ## Rodar localmente
 
