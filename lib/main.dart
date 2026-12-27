@@ -708,6 +708,7 @@ class _PlayerPageState extends State<PlayerPage> {
   @override
   Widget build(BuildContext context) {
     final temFaixa = _tituloAtual != null;
+    final tecladoAberto = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Scaffold(
       appBar: AppBar(
         toolbarHeight: 40,
@@ -729,63 +730,71 @@ class _PlayerPageState extends State<PlayerPage> {
             ),
         ],
       ),
-      body: Column(
-        children: [
-          if (_erro != null)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-              color: Theme.of(context).colorScheme.errorContainer,
-              child: Text(
-                _erro!,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onErrorContainer,
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusScope.of(context).unfocus(),
+        child: Column(
+          children: [
+            if (_erro != null)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+                color: Theme.of(context).colorScheme.errorContainer,
+                child: Text(
+                  _erro!,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onErrorContainer,
+                  ),
                 ),
               ),
+            Expanded(child: _conteudoAba()),
+            if (temFaixa && !tecladoAberto) _barraDeReproducao(_tituloAtual!),
+          ],
+        ),
+      ),
+      bottomNavigationBar: tecladoAberto
+          ? null
+          : NavigationBar(
+              height: 62,
+              labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+              labelTextStyle: const WidgetStatePropertyAll(
+                TextStyle(fontSize: 10),
+              ),
+              selectedIndex: _aba,
+              onDestinationSelected: _selecionarAba,
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.music_note_outlined),
+                  selectedIcon: Icon(Icons.music_note),
+                  label: 'Arquivos',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.radio_outlined),
+                  selectedIcon: Icon(Icons.radio),
+                  label: 'Rádio',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.cloud_outlined),
+                  selectedIcon: Icon(Icons.cloud),
+                  label: 'Audius',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.library_music_outlined),
+                  selectedIcon: Icon(Icons.library_music),
+                  label: 'JioSaavn',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.podcasts_outlined),
+                  selectedIcon: Icon(Icons.podcasts),
+                  label: 'Podcast',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.public_outlined),
+                  selectedIcon: Icon(Icons.public),
+                  label: 'Acervo',
+                ),
+              ],
             ),
-          Expanded(child: _conteudoAba()),
-          if (temFaixa) _barraDeReproducao(_tituloAtual!),
-        ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        height: 64,
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        labelTextStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 11)),
-        selectedIndex: _aba,
-        onDestinationSelected: _selecionarAba,
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.music_note_outlined),
-            selectedIcon: Icon(Icons.music_note),
-            label: 'Arquivos',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.radio_outlined),
-            selectedIcon: Icon(Icons.radio),
-            label: 'Rádio',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.cloud_outlined),
-            selectedIcon: Icon(Icons.cloud),
-            label: 'Audius',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.library_music_outlined),
-            selectedIcon: Icon(Icons.library_music),
-            label: 'JioSaavn',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.podcasts_outlined),
-            selectedIcon: Icon(Icons.podcasts),
-            label: 'Podcast',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.public_outlined),
-            selectedIcon: Icon(Icons.public),
-            label: 'Acervo',
-          ),
-        ],
-      ),
     );
   }
 
@@ -863,7 +872,10 @@ class _PlayerPageState extends State<PlayerPage> {
             child: TextField(
               controller: controller,
               textInputAction: TextInputAction.search,
-              onSubmitted: (_) => onBuscar(),
+              onSubmitted: (_) {
+                FocusScope.of(context).unfocus();
+                onBuscar();
+              },
               style: const TextStyle(fontSize: 14),
               decoration: InputDecoration(
                 labelText: label,
@@ -890,7 +902,12 @@ class _PlayerPageState extends State<PlayerPage> {
               textStyle: const TextStyle(fontSize: 13),
               visualDensity: VisualDensity.compact,
             ),
-            onPressed: carregando ? null : onBuscar,
+            onPressed: carregando
+                ? null
+                : () {
+                    FocusScope.of(context).unfocus();
+                    onBuscar();
+                  },
             child: const Text('Buscar'),
           ),
         ],
@@ -910,17 +927,27 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   Widget _capa(String url, IconData icone, {bool selecionada = false}) {
-    final alternativo = Icon(selecionada ? Icons.graphic_eq : icone);
-    if (url.isEmpty) return alternativo;
+    const lado = 64.0;
+    final alternativo = Icon(selecionada ? Icons.graphic_eq : icone, size: 40);
+    if (url.isEmpty) {
+      return SizedBox(
+        width: lado,
+        height: lado,
+        child: Center(child: alternativo),
+      );
+    }
     return ClipRRect(
-      borderRadius: BorderRadius.circular(4),
+      borderRadius: BorderRadius.circular(8),
       child: Image.network(
         url,
-        width: 48,
-        height: 48,
+        width: lado,
+        height: lado,
         fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) =>
-            SizedBox(width: 48, height: 48, child: Center(child: alternativo)),
+        errorBuilder: (context, error, stackTrace) => SizedBox(
+          width: lado,
+          height: lado,
+          child: Center(child: alternativo),
+        ),
       ),
     );
   }
@@ -964,6 +991,7 @@ class _PlayerPageState extends State<PlayerPage> {
         else
           Expanded(
             child: ListView.builder(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               itemCount: _estacoes.length,
               itemBuilder: (context, i) {
                 final estacao = _estacoes[i];
@@ -1020,6 +1048,7 @@ class _PlayerPageState extends State<PlayerPage> {
         else
           Expanded(
             child: ListView.builder(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               itemCount: _faixasAudius.length,
               itemBuilder: (context, i) {
                 final faixa = _faixasAudius[i];
@@ -1031,6 +1060,8 @@ class _PlayerPageState extends State<PlayerPage> {
                 ].join(' • ');
                 return ListTile(
                   selected: selecionada,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                  titleAlignment: ListTileTitleAlignment.center,
                   leading: _capa(
                     faixa.capa,
                     Icons.music_note,
@@ -1078,6 +1109,7 @@ class _PlayerPageState extends State<PlayerPage> {
         else
           Expanded(
             child: ListView.builder(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               itemCount: _faixasJioSaavn.length,
               itemBuilder: (context, i) {
                 final faixa = _faixasJioSaavn[i];
@@ -1089,6 +1121,8 @@ class _PlayerPageState extends State<PlayerPage> {
                 ].join(' • ');
                 return ListTile(
                   selected: selecionada,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                  titleAlignment: ListTileTitleAlignment.center,
                   leading: _capa(
                     faixa.capa,
                     Icons.music_note,
@@ -1135,6 +1169,8 @@ class _PlayerPageState extends State<PlayerPage> {
           else
             Expanded(
               child: ListView.builder(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
                 itemCount: _episodios.length,
                 itemBuilder: (context, i) {
                   final episodio = _episodios[i];
@@ -1145,10 +1181,12 @@ class _PlayerPageState extends State<PlayerPage> {
                       : '';
                   return ListTile(
                     selected: selecionada,
-                    leading: Icon(
-                      selecionada
-                          ? Icons.graphic_eq
-                          : Icons.play_circle_outline,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                    titleAlignment: ListTileTitleAlignment.center,
+                    leading: _capa(
+                      episodio.capa,
+                      Icons.play_circle_outline,
+                      selecionada: selecionada,
                     ),
                     title: Text(
                       episodio.titulo,
@@ -1184,10 +1222,13 @@ class _PlayerPageState extends State<PlayerPage> {
         else
           Expanded(
             child: ListView.builder(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               itemCount: _podcasts.length,
               itemBuilder: (context, i) {
                 final podcast = _podcasts[i];
                 return ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                  titleAlignment: ListTileTitleAlignment.center,
                   leading: _capa(podcast.capa, Icons.podcasts),
                   title: Text(
                     podcast.titulo,
@@ -1230,6 +1271,8 @@ class _PlayerPageState extends State<PlayerPage> {
           else
             Expanded(
               child: ListView.builder(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
                 itemCount: _faixasAcervo.length,
                 itemBuilder: (context, i) {
                   final faixa = _faixasAcervo[i];
@@ -1287,10 +1330,13 @@ class _PlayerPageState extends State<PlayerPage> {
         else
           Expanded(
             child: ListView.builder(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               itemCount: _itensAcervo.length,
               itemBuilder: (context, i) {
                 final item = _itensAcervo[i];
                 return ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                  titleAlignment: ListTileTitleAlignment.center,
                   leading: _capa(item.capa, Icons.album_outlined),
                   title: Text(
                     item.titulo,
@@ -1319,7 +1365,7 @@ class _PlayerPageState extends State<PlayerPage> {
       context,
     ).textTheme.bodySmall?.copyWith(fontSize: 11);
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 2, 12, 2),
+      padding: const EdgeInsets.fromLTRB(12, 2, 8, 2),
       decoration: BoxDecoration(
         color: cor.surfaceContainerHigh,
         border: Border(top: BorderSide(color: cor.outlineVariant)),
@@ -1327,28 +1373,82 @@ class _PlayerPageState extends State<PlayerPage> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            titulo,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-          if (_aoVivo)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 2),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.sensors, size: 16, color: cor.primary),
-                  const SizedBox(width: 6),
-                  const Text(
-                    'Transmissão ao vivo',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                ],
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  titulo,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleSmall?.copyWith(fontSize: 13),
+                ),
               ),
-            )
-          else
+              if (_aoVivo)
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.sensors, size: 14, color: cor.primary),
+                      const SizedBox(width: 4),
+                      const Text('Ao vivo', style: TextStyle(fontSize: 11)),
+                    ],
+                  ),
+                ),
+              StreamBuilder<PlayerState>(
+                stream: _player.playerStateStream,
+                builder: (context, snapshot) {
+                  final tocando = snapshot.data?.playing ?? _player.playing;
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: 'Anterior',
+                        iconSize: 22,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 36,
+                          height: 34,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.skip_previous),
+                        onPressed: _aoVivo ? null : _paraAnterior,
+                      ),
+                      IconButton(
+                        tooltip: tocando ? 'Pausar' : 'Tocar',
+                        iconSize: 32,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 40,
+                          height: 36,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(
+                          tocando ? Icons.pause_circle : Icons.play_circle,
+                        ),
+                        onPressed: _alternarReproducao,
+                      ),
+                      IconButton(
+                        tooltip: 'Próxima',
+                        iconSize: 22,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 36,
+                          height: 34,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.skip_next),
+                        onPressed: _aoVivo ? null : _paraProxima,
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
+          if (!_aoVivo)
             StreamBuilder<Duration?>(
               stream: _player.durationStream,
               builder: (context, snapshotDuracao) {
@@ -1369,15 +1469,15 @@ class _PlayerPageState extends State<PlayerPage> {
                         Text(formatarDuracao(posicao), style: estiloTempo),
                         Expanded(
                           child: SizedBox(
-                            height: 26,
+                            height: 22,
                             child: SliderTheme(
                               data: SliderTheme.of(context).copyWith(
                                 trackHeight: 2,
                                 thumbShape: const RoundSliderThumbShape(
-                                  enabledThumbRadius: 6,
+                                  enabledThumbRadius: 5,
                                 ),
                                 overlayShape: const RoundSliderOverlayShape(
-                                  overlayRadius: 12,
+                                  overlayRadius: 11,
                                 ),
                               ),
                               child: Slider(
@@ -1402,55 +1502,6 @@ class _PlayerPageState extends State<PlayerPage> {
                 );
               },
             ),
-          StreamBuilder<PlayerState>(
-            stream: _player.playerStateStream,
-            builder: (context, snapshot) {
-              final tocando = snapshot.data?.playing ?? _player.playing;
-              return Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  IconButton(
-                    tooltip: 'Anterior',
-                    iconSize: 26,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 44,
-                      height: 34,
-                    ),
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.skip_previous),
-                    onPressed: _aoVivo ? null : _paraAnterior,
-                  ),
-                  IconButton(
-                    tooltip: tocando ? 'Pausar' : 'Tocar',
-                    iconSize: 36,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 48,
-                      height: 36,
-                    ),
-                    visualDensity: VisualDensity.compact,
-                    icon: Icon(
-                      tocando ? Icons.pause_circle : Icons.play_circle,
-                    ),
-                    onPressed: _alternarReproducao,
-                  ),
-                  IconButton(
-                    tooltip: 'Próxima',
-                    iconSize: 26,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 44,
-                      height: 34,
-                    ),
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.skip_next),
-                    onPressed: _aoVivo ? null : _paraProxima,
-                  ),
-                ],
-              );
-            },
-          ),
         ],
       ),
     );
