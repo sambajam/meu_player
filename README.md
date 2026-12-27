@@ -18,6 +18,7 @@ Este é um app original. Não usa código, marca ou fontes de música de outros 
 - **Scroll infinito**: as listas carregam mais conteúdo ao rolar até o fim, enquanto houver resultados
 - **Capas maiores** nas listas de conteúdo
 - **Configurações** no canto superior direito: idioma do app (português ou inglês) e filtros de conteúdo por região, idioma, gênero e ano
+- **Tocando agora**: toque no play, na barra do player ou deslize para cima nela para ver a faixa em destaque com a capa grande. Deslize para baixo para voltar à lista; a música continua tocando
 - **Busca ampla**: a caixa de busca ocupa a largura toda e o botão de buscar é um ícone
 - Reprodução em segundo plano: o áudio continua quando a tela é desligada ou o app vai para trás. Os controles aparecem na notificação (Android) e na tela de bloqueio (iOS)
 - Busca de estações, músicas e podcasts, com lista de destaques ao abrir a aba
@@ -31,7 +32,7 @@ Este é um app original. Não usa código, marca ou fontes de música de outros 
 - **Acervo**: usa a API pública do [Internet Archive](https://archive.org/), em `https://archive.org/advancedsearch.php` para a busca e `https://archive.org/metadata/{id}` para a lista de faixas. O áudio vem de `https://archive.org/download/{id}/{arquivo}`. Não precisa de chave.
 - **Bandcamp**: usa a busca pública interna do site (`https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic`). Ao tocar, o app abre a página da faixa e pega o link público de prévia MP3 de 128 kbps (`data-audiourl`). Não precisa de chave.
 - **SoundCloud**: usa a API pública da web (`https://api-v2.soundcloud.com`). O app lê a chave pública do player web do SoundCloud na hora da busca e renova a chave se ela expirar. As faixas com política de prévia tocam só 30 segundos e aparecem com o aviso "prévia de 30s". A paginação usa o `next_href` da resposta.
-- **YouTube Music**: usa a busca interna do YouTube Music (`https://music.youtube.com/youtubei/v1/search`, cliente `WEB_REMIX`) sem chave de API. Ao tocar, o app pede o áudio ao player (`https://www.youtube.com/youtubei/v1/player`, cliente `IOS` e, como reserva, `ANDROID_VR`), que devolve um endereço direto de áudio. O app escolhe o melhor áudio (itag 140, m4a). Não precisa de chave.
+- **YouTube Music**: usa a busca interna do YouTube Music (`https://music.youtube.com/youtubei/v1/search`, cliente `WEB_REMIX`) sem chave de API. Ao tocar, o app pede o áudio ao player (`https://www.youtube.com/youtubei/v1/player`, cliente `IOS_PRODUCER` e, como reserva, `IOS` e `ANDROID_VR`), que devolve um endereço direto de áudio. O app escolhe o melhor áudio (itag 140, m4a). Não precisa de chave.
 
 O app não usa fontes nem APIs de apps de terceiros.
 
@@ -39,7 +40,7 @@ As APIs de JioSaavn, Bandcamp, SoundCloud e YouTube Music são servidores públi
 
 ### Filtros de conteúdo
 
-O botão de configurações (canto superior direito) abre o painel com o idioma do app e os filtros de região, idioma, gênero e ano. Os filtros valem para as próximas buscas e para a aba atual:
+O botão de configurações (canto superior direito) abre o painel com o idioma do app e os filtros de região, idioma, gênero e ano. Os filtros são globais: ao aplicar, o app recarrega todas as abas de conteúdo. Cada aba usa os filtros que a sua API suporta:
 
 - **Rádio**: país, idioma e gênero (tags da API).
 - **JioSaavn**: idioma da API e gênero/ano no termo de busca.

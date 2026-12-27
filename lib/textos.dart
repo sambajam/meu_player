@@ -24,6 +24,8 @@ class Textos {
   String get tocar => ingles ? 'Play' : 'Tocar';
   String get pausar => ingles ? 'Pause' : 'Pausar';
   String get aoVivo => ingles ? 'Live' : 'Ao vivo';
+  String get tocandoAgora => ingles ? 'Now playing' : 'Tocando agora';
+  String get fechar => ingles ? 'Close' : 'Fechar';
   String get previa30 => ingles ? '30s preview' : 'prévia de 30s';
   String get buscar => ingles ? 'Search' : 'Buscar';
 
@@ -64,6 +66,9 @@ class Textos {
       : 'Estações populares aparecem aqui.';
   String get vazioMusicas =>
       ingles ? 'No music to show.' : 'Nenhuma música para mostrar.';
+  String semDestaqueMusica(String fonte) => ingles
+      ? 'No featured music on $fonte.'
+      : 'Nenhuma música em destaque no $fonte.';
   String get destaqueAudius => ingles
       ? 'Featured Audius music appears here.'
       : 'Músicas em destaque do Audius aparecem aqui.';
@@ -82,6 +87,9 @@ class Textos {
   String get destaqueAcervo => ingles
       ? 'Featured Internet Archive music appears here.'
       : 'Músicas em destaque do Internet Archive aparecem aqui.';
+  String get semDestaqueAcervo => ingles
+      ? 'No featured audio on the Archive.'
+      : 'Nenhum áudio em destaque no Acervo.';
   String get vazioPodcasts =>
       ingles ? 'No podcast to show.' : 'Nenhum podcast para mostrar.';
   String get destaquePodcasts => ingles
@@ -133,6 +141,9 @@ class Textos {
   String erroFeedPodcast(int codigo) => ingles
       ? 'The podcast feed failed (code $codigo).'
       : 'O feed do podcast falhou (código $codigo).';
+  String nenhumPodcast(String termo) => ingles
+      ? 'No podcast found for "$termo".'
+      : 'Nenhum podcast encontrado para "$termo".';
   String get nenhumEpisodioPodcast => ingles
       ? 'No episode found in this podcast.'
       : 'Nenhum episódio encontrado neste podcast.';

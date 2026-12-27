@@ -164,7 +164,13 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _carregandoAcervo = false;
   bool _buscouAcervo = false;
   bool _carregandoFaixas = false;
-  String? _erro;
+  final Map<int, String> _erros = {};
+
+  MediaItem? _itemAtual;
+  bool _telaCheia = false;
+  double _arrastoAgoraTocando = 0;
+
+  String? get _erro => _erros[_aba];
 
   Textos _textos = Textos.pt;
   Filtros _filtros = Filtros();
@@ -174,9 +180,7 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _temMaisEstacoes = false;
   bool _temMaisAudius = false;
   bool _temMaisJioSaavn = false;
-  bool _temMaisBandcamp = false;
   bool _temMaisSoundCloud = false;
-  bool _temMaisYouTubeMusic = false;
   bool _temMaisPodcasts = false;
   bool _temMaisAcervo = false;
   int _paginaJioSaavn = 1;
@@ -214,7 +218,7 @@ class _PlayerPageState extends State<PlayerPage> {
 
   void _mostrarErro(String mensagem) {
     if (!mounted) return;
-    setState(() => _erro = mensagem);
+    setState(() => _erros[_aba] = mensagem);
   }
 
   String _textoFiltros(String termo, {bool incluirAno = true}) {
@@ -237,7 +241,7 @@ class _PlayerPageState extends State<PlayerPage> {
           .toList();
       if (caminhos.isEmpty) return;
       setState(() {
-        _erro = null;
+        _erros.remove(0);
         _musicas.addAll(caminhos.map(Musica.doArquivo));
       });
     } catch (e) {
@@ -246,7 +250,7 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   Future<void> _tocar({
-    required AudioSource source,
+    required UriAudioSource source,
     required FonteMidia fonte,
     required String titulo,
     required int? indice,
@@ -260,8 +264,9 @@ class _PlayerPageState extends State<PlayerPage> {
         _fonte = fonte;
         _indiceAtual = indice;
         _tituloAtual = titulo;
+        _itemAtual = source.tag is MediaItem ? source.tag as MediaItem : null;
         _urlEstacaoAtual = urlEstacao;
-        _erro = null;
+        _erros.remove(_aba);
       });
       await _player.play();
     } catch (e) {
@@ -441,6 +446,20 @@ class _PlayerPageState extends State<PlayerPage> {
     final idioma = _filtros.idioma.isNotEmpty ? _filtros.idioma : 'pt';
     final regiao = _filtros.regiao.isNotEmpty ? _filtros.regiao : 'BR';
     final clientes = <(Map<String, Object>, String)>[
+      (
+        {
+          'clientName': 'IOS_PRODUCER',
+          'clientVersion': youtubeProducerClientVersion,
+          'deviceMake': 'Apple',
+          'deviceModel': 'iPhone16,2',
+          'userAgent': youtubeProducerUserAgent,
+          'osName': 'iPhone',
+          'osVersion': '18.3.2.22D82',
+          'hl': idioma,
+          'gl': regiao,
+        },
+        youtubeProducerUserAgent,
+      ),
       (
         {
           'clientName': 'IOS',
@@ -641,9 +660,12 @@ class _PlayerPageState extends State<PlayerPage> {
   Future<void> _alternarReproducao() async {
     if (_player.playing) {
       await _player.pause();
-    } else {
-      await _player.play();
+      return;
     }
+    if (!_telaCheia && _itemAtual != null) {
+      setState(() => _telaCheia = true);
+    }
+    await _player.play();
   }
 
   Future<void> _paraAnterior() async {
@@ -775,7 +797,7 @@ class _PlayerPageState extends State<PlayerPage> {
     };
     if (termo.trim().isNotEmpty) parametros['name'] = termo.trim();
     if (_filtros.regiao.isNotEmpty) parametros['countrycode'] = _filtros.regiao;
-    final idioma = idiomaRadioBrowser(_filtros.idioma);
+    final idioma = idiomaConteudo(_filtros.idioma);
     if (idioma.isNotEmpty) parametros['language'] = idioma;
     if (_filtros.genero.isNotEmpty) parametros['tag'] = _filtros.genero;
     return parametros;
@@ -787,7 +809,7 @@ class _PlayerPageState extends State<PlayerPage> {
     setState(() {
       _carregandoEstacoes = true;
       _temMaisEstacoes = false;
-      _erro = null;
+      _erros.remove(1);
     });
     try {
       final uri = Uri.parse(
@@ -799,7 +821,7 @@ class _PlayerPageState extends State<PlayerPage> {
         setState(() {
           _carregandoEstacoes = false;
           _buscouEstacoes = true;
-          _erro = _t.erroCodigo(_t.radio, resposta.statusCode);
+          _erros[1] = _t.erroCodigo(_t.radio, resposta.statusCode);
         });
         return;
       }
@@ -812,7 +834,7 @@ class _PlayerPageState extends State<PlayerPage> {
         _buscouEstacoes = true;
         _temMaisEstacoes = estacoes.length >= _limitePagina;
         if (estacoes.isEmpty) {
-          _erro = _t.nenhumEstacao(termo);
+          _erros[1] = _t.nenhumEstacao(termo);
         }
       });
     } catch (e) {
@@ -820,7 +842,7 @@ class _PlayerPageState extends State<PlayerPage> {
       setState(() {
         _carregandoEstacoes = false;
         _buscouEstacoes = true;
-        _erro = _t.erroSemConexao(_t.radio, e);
+        _erros[1] = _t.erroSemConexao(_t.radio, e);
       });
     }
   }
@@ -858,6 +880,23 @@ class _PlayerPageState extends State<PlayerPage> {
     }
   }
 
+  Uri _uriAudius(String consulta, int offset) {
+    final parametros = <String, String>{
+      'app_name': audiusAppName,
+      'limit': '$_limitePagina',
+      'offset': '$offset',
+    };
+    if (consulta.isEmpty) {
+      if (_filtros.genero.isNotEmpty) parametros['genre'] = _filtros.genero;
+      return Uri.parse(
+        '$audiusApiUrl/tracks/trending',
+      ).replace(queryParameters: parametros);
+    }
+    return Uri.parse('$audiusApiUrl/tracks/search').replace(
+      queryParameters: {...parametros, 'query': consulta},
+    );
+  }
+
   Future<void> _carregarAudius(String busca) async {
     final base = busca.trim();
     final consulta = _textoFiltros(base);
@@ -866,37 +905,19 @@ class _PlayerPageState extends State<PlayerPage> {
     setState(() {
       _carregandoAudius = true;
       _temMaisAudius = false;
-      _erro = null;
+      _erros.remove(2);
     });
     try {
-      final Uri uri;
-      if (usarDestaques) {
-        final parametros = <String, String>{
-          'app_name': audiusAppName,
-          'limit': '$_limitePagina',
-          'offset': '0',
-        };
-        if (_filtros.genero.isNotEmpty) parametros['genre'] = _filtros.genero;
-        uri = Uri.parse(
-          '$audiusApiUrl/tracks/trending',
-        ).replace(queryParameters: parametros);
-      } else {
-        uri = Uri.parse('$audiusApiUrl/tracks/search').replace(
-          queryParameters: {
-            'query': consulta,
-            'app_name': audiusAppName,
-            'limit': '$_limitePagina',
-            'offset': '0',
-          },
-        );
-      }
-      final resposta = await http.get(uri, headers: _cabecalhos);
+      final resposta = await http.get(
+        _uriAudius(consulta, 0),
+        headers: _cabecalhos,
+      );
       if (!mounted) return;
       if (resposta.statusCode != 200) {
         setState(() {
           _carregandoAudius = false;
           _buscouAudius = true;
-          _erro = _t.erroCodigo('Audius', resposta.statusCode);
+          _erros[2] = _t.erroCodigo('Audius', resposta.statusCode);
         });
         return;
       }
@@ -909,10 +930,8 @@ class _PlayerPageState extends State<PlayerPage> {
         _buscouAudius = true;
         _temMaisAudius = faixas.length >= _limitePagina;
         if (faixas.isEmpty) {
-          _erro = usarDestaques
-              ? (ingles(_t)
-                    ? 'No featured music on Audius.'
-                    : 'Nenhuma música em destaque no Audius.')
+          _erros[2] = usarDestaques
+              ? _t.semDestaqueMusica('Audius')
               : _t.nenhumAudius(base);
         }
       });
@@ -921,7 +940,7 @@ class _PlayerPageState extends State<PlayerPage> {
       setState(() {
         _carregandoAudius = false;
         _buscouAudius = true;
-        _erro = _t.erroSemConexao('Audius', e);
+        _erros[2] = _t.erroSemConexao('Audius', e);
       });
     }
   }
@@ -930,28 +949,10 @@ class _PlayerPageState extends State<PlayerPage> {
     if (_carregandoMais || !_temMaisAudius) return;
     setState(() => _carregandoMais = true);
     try {
-      final Uri uri;
-      if (_consultaAudius.isEmpty) {
-        final parametros = <String, String>{
-          'app_name': audiusAppName,
-          'limit': '$_limitePagina',
-          'offset': '${_faixasAudius.length}',
-        };
-        if (_filtros.genero.isNotEmpty) parametros['genre'] = _filtros.genero;
-        uri = Uri.parse(
-          '$audiusApiUrl/tracks/trending',
-        ).replace(queryParameters: parametros);
-      } else {
-        uri = Uri.parse('$audiusApiUrl/tracks/search').replace(
-          queryParameters: {
-            'query': _consultaAudius,
-            'app_name': audiusAppName,
-            'limit': '$_limitePagina',
-            'offset': '${_faixasAudius.length}',
-          },
-        );
-      }
-      final resposta = await http.get(uri, headers: _cabecalhos);
+      final resposta = await http.get(
+        _uriAudius(_consultaAudius, _faixasAudius.length),
+        headers: _cabecalhos,
+      );
       if (!mounted) return;
       if (resposta.statusCode != 200) {
         setState(() {
@@ -976,32 +977,38 @@ class _PlayerPageState extends State<PlayerPage> {
     }
   }
 
+  Uri _uriJioSaavn(String espelho, int pagina) {
+    final parametros = <String, String>{
+      'query': _consultaJioSaavn,
+      'limit': '$_limitePagina',
+      'page': '$pagina',
+    };
+    if (_idiomaJioSaavnAtual.isNotEmpty) {
+      parametros['language'] = _idiomaJioSaavnAtual;
+    }
+    return Uri.parse(
+      '$espelho/api/search/songs',
+    ).replace(queryParameters: parametros);
+  }
+
   Future<void> _carregarJioSaavn(String busca) async {
     final base = busca.trim().isEmpty ? jioSaavnTermoDestaque : busca.trim();
     _consultaJioSaavn = _textoFiltros(base);
-    _idiomaJioSaavnAtual = idiomaJioSaavn(_filtros.idioma);
+    _idiomaJioSaavnAtual = idiomaConteudo(_filtros.idioma);
     setState(() {
       _carregandoJioSaavn = true;
       _temMaisJioSaavn = false;
-      _erro = null;
+      _erros.remove(3);
     });
     try {
       String? ultimoErro;
       List<FaixaJioSaavn>? faixas;
       for (final espelho in jioSaavnEspelhos) {
         try {
-          final parametros = <String, String>{
-            'query': _consultaJioSaavn,
-            'limit': '$_limitePagina',
-            'page': '1',
-          };
-          if (_idiomaJioSaavnAtual.isNotEmpty) {
-            parametros['language'] = _idiomaJioSaavnAtual;
-          }
-          final uri = Uri.parse(
-            '$espelho/api/search/songs',
-          ).replace(queryParameters: parametros);
-          final resposta = await http.get(uri, headers: _cabecalhos);
+          final resposta = await http.get(
+            _uriJioSaavn(espelho, 1),
+            headers: _cabecalhos,
+          );
           if (resposta.statusCode != 200) {
             ultimoErro = 'código ${resposta.statusCode}';
             continue;
@@ -1023,7 +1030,7 @@ class _PlayerPageState extends State<PlayerPage> {
         setState(() {
           _carregandoJioSaavn = false;
           _buscouJioSaavn = true;
-          _erro = _t.falhaFonte('JioSaavn', ultimoErro ?? 'sem conexão');
+          _erros[3] = _t.falhaFonte('JioSaavn', ultimoErro ?? 'sem conexão');
         });
         return;
       }
@@ -1036,10 +1043,8 @@ class _PlayerPageState extends State<PlayerPage> {
         _buscouJioSaavn = true;
         _temMaisJioSaavn = faixas.length >= _limitePagina;
         if (faixas.isEmpty) {
-          _erro = busca.trim().isEmpty
-              ? (ingles(_t)
-                    ? 'No featured music on JioSaavn.'
-                    : 'Nenhuma música em destaque no JioSaavn.')
+          _erros[3] = busca.trim().isEmpty
+              ? _t.semDestaqueMusica('JioSaavn')
               : _t.nenhumJioSaavn(busca.trim());
         }
       });
@@ -1048,7 +1053,7 @@ class _PlayerPageState extends State<PlayerPage> {
       setState(() {
         _carregandoJioSaavn = false;
         _buscouJioSaavn = true;
-        _erro = _t.erroSemConexao('JioSaavn', e);
+        _erros[3] = _t.erroSemConexao('JioSaavn', e);
       });
     }
   }
@@ -1065,18 +1070,10 @@ class _PlayerPageState extends State<PlayerPage> {
       List<FaixaJioSaavn>? faixas;
       for (final espelho in ordem) {
         try {
-          final parametros = <String, String>{
-            'query': _consultaJioSaavn,
-            'limit': '$_limitePagina',
-            'page': '$pagina',
-          };
-          if (_idiomaJioSaavnAtual.isNotEmpty) {
-            parametros['language'] = _idiomaJioSaavnAtual;
-          }
-          final uri = Uri.parse(
-            '$espelho/api/search/songs',
-          ).replace(queryParameters: parametros);
-          final resposta = await http.get(uri, headers: _cabecalhos);
+          final resposta = await http.get(
+            _uriJioSaavn(espelho, pagina),
+            headers: _cabecalhos,
+          );
           if (resposta.statusCode != 200) continue;
           faixas = parsearFaixasJioSaavn(resposta.body);
           _espelhoJioSaavn = espelho;
@@ -1115,8 +1112,7 @@ class _PlayerPageState extends State<PlayerPage> {
     _consultaBandcamp = _textoFiltros(base);
     setState(() {
       _carregandoBandcamp = true;
-      _temMaisBandcamp = false;
-      _erro = null;
+      _erros.remove(6);
     });
     try {
       final resposta = await http.post(
@@ -1137,7 +1133,7 @@ class _PlayerPageState extends State<PlayerPage> {
         setState(() {
           _carregandoBandcamp = false;
           _buscouBandcamp = true;
-          _erro = _t.erroCodigo('Bandcamp', resposta.statusCode);
+          _erros[6] = _t.erroCodigo('Bandcamp', resposta.statusCode);
         });
         return;
       }
@@ -1148,13 +1144,10 @@ class _PlayerPageState extends State<PlayerPage> {
           ..addAll(faixas);
         _carregandoBandcamp = false;
         _buscouBandcamp = true;
-        _temMaisBandcamp = false;
         if (faixas.isEmpty) {
-          _erro = digitou
+          _erros[6] = digitou
               ? _t.nenhumBandcamp(busca.trim())
-              : (ingles(_t)
-                    ? 'No featured music on Bandcamp.'
-                    : 'Nenhuma música em destaque no Bandcamp.');
+              : _t.semDestaqueMusica('Bandcamp');
         }
       });
     } catch (e) {
@@ -1162,7 +1155,7 @@ class _PlayerPageState extends State<PlayerPage> {
       setState(() {
         _carregandoBandcamp = false;
         _buscouBandcamp = true;
-        _erro = _t.erroSemConexao('Bandcamp', e);
+        _erros[6] = _t.erroSemConexao('Bandcamp', e);
       });
     }
   }
@@ -1175,7 +1168,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _carregandoSoundCloud = true;
       _temMaisSoundCloud = false;
       _proximaSoundCloud = null;
-      _erro = null;
+      _erros.remove(7);
     });
     try {
       String? ultimoErro;
@@ -1211,7 +1204,7 @@ class _PlayerPageState extends State<PlayerPage> {
         setState(() {
           _carregandoSoundCloud = false;
           _buscouSoundCloud = true;
-          _erro = _t.falhaFonte('SoundCloud', ultimoErro ?? 'sem conexão');
+          _erros[7] = _t.falhaFonte('SoundCloud', ultimoErro ?? 'sem conexão');
         });
         return;
       }
@@ -1224,11 +1217,9 @@ class _PlayerPageState extends State<PlayerPage> {
         _buscouSoundCloud = true;
         _temMaisSoundCloud = proxima != null;
         if (faixas.isEmpty) {
-          _erro = digitou
+          _erros[7] = digitou
               ? _t.nenhumSoundCloud(busca.trim())
-              : (ingles(_t)
-                    ? 'No featured music on SoundCloud.'
-                    : 'Nenhuma música em destaque no SoundCloud.');
+              : _t.semDestaqueMusica('SoundCloud');
         }
       });
     } catch (e) {
@@ -1236,7 +1227,7 @@ class _PlayerPageState extends State<PlayerPage> {
       setState(() {
         _carregandoSoundCloud = false;
         _buscouSoundCloud = true;
-        _erro = _t.erroSemConexao('SoundCloud', e);
+        _erros[7] = _t.erroSemConexao('SoundCloud', e);
       });
     }
   }
@@ -1302,8 +1293,7 @@ class _PlayerPageState extends State<PlayerPage> {
     final regiao = _filtros.regiao.isNotEmpty ? _filtros.regiao : 'BR';
     setState(() {
       _carregandoYouTubeMusic = true;
-      _temMaisYouTubeMusic = false;
-      _erro = null;
+      _erros.remove(8);
     });
     try {
       final resposta = await http.post(
@@ -1332,7 +1322,7 @@ class _PlayerPageState extends State<PlayerPage> {
         setState(() {
           _carregandoYouTubeMusic = false;
           _buscouYouTubeMusic = true;
-          _erro = _t.erroCodigo('YouTube Music', resposta.statusCode);
+          _erros[8] = _t.erroCodigo('YouTube Music', resposta.statusCode);
         });
         return;
       }
@@ -1343,13 +1333,10 @@ class _PlayerPageState extends State<PlayerPage> {
           ..addAll(faixas);
         _carregandoYouTubeMusic = false;
         _buscouYouTubeMusic = true;
-        _temMaisYouTubeMusic = false;
         if (faixas.isEmpty) {
-          _erro = digitou
+          _erros[8] = digitou
               ? _t.nenhumYouTubeMusic(busca.trim())
-              : (ingles(_t)
-                    ? 'No featured music on YouTube Music.'
-                    : 'Nenhuma música em destaque no YouTube Music.');
+              : _t.semDestaqueMusica('YouTube Music');
         }
       });
     } catch (e) {
@@ -1357,9 +1344,21 @@ class _PlayerPageState extends State<PlayerPage> {
       setState(() {
         _carregandoYouTubeMusic = false;
         _buscouYouTubeMusic = true;
-        _erro = _t.erroSemConexao('YouTube Music', e);
+        _erros[8] = _t.erroSemConexao('YouTube Music', e);
       });
     }
+  }
+
+  Map<String, String> _parametrosPodcasts(String termo, int offset) {
+    final parametros = <String, String>{
+      'media': 'podcast',
+      'entity': 'podcast',
+      'term': termo,
+      'limit': '$_limitePagina',
+      'offset': '$offset',
+    };
+    if (_filtros.regiao.isNotEmpty) parametros['country'] = _filtros.regiao;
+    return parametros;
   }
 
   Future<void> _carregarPodcasts(String busca) async {
@@ -1369,27 +1368,19 @@ class _PlayerPageState extends State<PlayerPage> {
       _carregandoPodcasts = true;
       _podcastAberto = null;
       _temMaisPodcasts = false;
-      _erro = null;
+      _erros.remove(4);
     });
     try {
-      final parametros = <String, String>{
-        'media': 'podcast',
-        'entity': 'podcast',
-        'term': termo,
-        'limit': '$_limitePagina',
-        'offset': '0',
-      };
-      if (_filtros.regiao.isNotEmpty) parametros['country'] = _filtros.regiao;
       final uri = Uri.parse(
         itunesSearchUrl,
-      ).replace(queryParameters: parametros);
+      ).replace(queryParameters: _parametrosPodcasts(termo, 0));
       final resposta = await http.get(uri, headers: _cabecalhos);
       if (!mounted) return;
       if (resposta.statusCode != 200) {
         setState(() {
           _carregandoPodcasts = false;
           _buscouPodcasts = true;
-          _erro = _t.erroCodigo(_t.podcast, resposta.statusCode);
+          _erros[4] = _t.erroCodigo(_t.podcast, resposta.statusCode);
         });
         return;
       }
@@ -1402,9 +1393,7 @@ class _PlayerPageState extends State<PlayerPage> {
         _buscouPodcasts = true;
         _temMaisPodcasts = podcasts.length >= _limitePagina;
         if (podcasts.isEmpty) {
-          _erro = ingles(_t)
-              ? 'No podcast found for "$termo".'
-              : 'Nenhum podcast encontrado para "$termo".';
+          _erros[4] = _t.nenhumPodcast(termo);
         }
       });
     } catch (e) {
@@ -1412,7 +1401,7 @@ class _PlayerPageState extends State<PlayerPage> {
       setState(() {
         _carregandoPodcasts = false;
         _buscouPodcasts = true;
-        _erro = _t.erroSemConexao('iTunes', e);
+        _erros[4] = _t.erroSemConexao('iTunes', e);
       });
     }
   }
@@ -1421,17 +1410,9 @@ class _PlayerPageState extends State<PlayerPage> {
     if (_carregandoMais || !_temMaisPodcasts) return;
     setState(() => _carregandoMais = true);
     try {
-      final parametros = <String, String>{
-        'media': 'podcast',
-        'entity': 'podcast',
-        'term': _termoPodcasts,
-        'limit': '$_limitePagina',
-        'offset': '${_podcasts.length}',
-      };
-      if (_filtros.regiao.isNotEmpty) parametros['country'] = _filtros.regiao;
-      final uri = Uri.parse(
-        itunesSearchUrl,
-      ).replace(queryParameters: parametros);
+      final uri = Uri.parse(itunesSearchUrl).replace(
+        queryParameters: _parametrosPodcasts(_termoPodcasts, _podcasts.length),
+      );
       final resposta = await http.get(uri, headers: _cabecalhos);
       if (!mounted) return;
       if (resposta.statusCode != 200) {
@@ -1462,7 +1443,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _podcastAberto = podcast;
       _episodios.clear();
       _carregandoEpisodios = true;
-      _erro = null;
+      _erros.remove(4);
     });
     try {
       final resposta = await http.get(
@@ -1473,7 +1454,7 @@ class _PlayerPageState extends State<PlayerPage> {
       if (resposta.statusCode != 200) {
         setState(() {
           _carregandoEpisodios = false;
-          _erro = _t.erroFeedPodcast(resposta.statusCode);
+          _erros[4] = _t.erroFeedPodcast(resposta.statusCode);
         });
         return;
       }
@@ -1487,14 +1468,14 @@ class _PlayerPageState extends State<PlayerPage> {
           ..addAll(episodios);
         _carregandoEpisodios = false;
         if (episodios.isEmpty) {
-          _erro = _t.nenhumEpisodioPodcast;
+          _erros[4] = _t.nenhumEpisodioPodcast;
         }
       });
     } catch (e) {
       if (!mounted || _podcastAberto?.feedUrl != podcast.feedUrl) return;
       setState(() {
         _carregandoEpisodios = false;
-        _erro = _t.erroCarregarEpisodios(e);
+        _erros[4] = _t.erroCarregarEpisodios(e);
       });
     }
   }
@@ -1505,7 +1486,7 @@ class _PlayerPageState extends State<PlayerPage> {
         ? 'mediatype:audio AND subject:music'
         : 'mediatype:audio AND (title:"$termo" OR creator:"$termo" OR subject:"$termo")';
     var consulta = base;
-    final idioma = idiomaRadioBrowser(_filtros.idioma);
+    final idioma = idiomaConteudo(_filtros.idioma);
     if (idioma.isNotEmpty) consulta = '$consulta AND language:($idioma)';
     if (_filtros.genero.isNotEmpty) {
       consulta = '$consulta AND subject:"${_filtros.genero}"';
@@ -1518,7 +1499,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _carregandoAcervo = true;
       _itemAcervoAberto = null;
       _temMaisAcervo = false;
-      _erro = null;
+      _erros.remove(5);
     });
     try {
       final uri = Uri.parse(archiveSearchUrl).replace(
@@ -1537,7 +1518,7 @@ class _PlayerPageState extends State<PlayerPage> {
         setState(() {
           _carregandoAcervo = false;
           _buscouAcervo = true;
-          _erro = _t.erroCodigo(_t.acervo, resposta.statusCode);
+          _erros[5] = _t.erroCodigo(_t.acervo, resposta.statusCode);
         });
         return;
       }
@@ -1550,10 +1531,8 @@ class _PlayerPageState extends State<PlayerPage> {
         _buscouAcervo = true;
         _temMaisAcervo = itens.length >= _limitePagina;
         if (itens.isEmpty) {
-          _erro = termo.isEmpty
-              ? (ingles(_t)
-                    ? 'No featured audio on the Archive.'
-                    : 'Nenhum áudio em destaque no Acervo.')
+          _erros[5] = termo.isEmpty
+              ? _t.semDestaqueAcervo
               : _t.nenhumAcervo(termo);
         }
       });
@@ -1562,7 +1541,7 @@ class _PlayerPageState extends State<PlayerPage> {
       setState(() {
         _carregandoAcervo = false;
         _buscouAcervo = true;
-        _erro = _t.erroSemConexao(_t.acervo, e);
+        _erros[5] = _t.erroSemConexao(_t.acervo, e);
       });
     }
   }
@@ -1611,7 +1590,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _itemAcervoAberto = item;
       _faixasAcervo.clear();
       _carregandoFaixas = true;
-      _erro = null;
+      _erros.remove(5);
     });
     try {
       final resposta = await http.get(
@@ -1622,7 +1601,7 @@ class _PlayerPageState extends State<PlayerPage> {
       if (resposta.statusCode != 200) {
         setState(() {
           _carregandoFaixas = false;
-          _erro = _t.erroDadosAcervo(resposta.statusCode);
+          _erros[5] = _t.erroDadosAcervo(resposta.statusCode);
         });
         return;
       }
@@ -1633,14 +1612,14 @@ class _PlayerPageState extends State<PlayerPage> {
           ..addAll(faixas);
         _carregandoFaixas = false;
         if (faixas.isEmpty) {
-          _erro = _t.nenhumaFaixaItem;
+          _erros[5] = _t.nenhumaFaixaItem;
         }
       });
     } catch (e) {
       if (!mounted || _itemAcervoAberto?.id != item.id) return;
       setState(() {
         _carregandoFaixas = false;
-        _erro = _t.erroCarregarFaixas(e);
+        _erros[5] = _t.erroCarregarFaixas(e);
       });
     }
   }
@@ -1665,31 +1644,20 @@ class _PlayerPageState extends State<PlayerPage> {
 
   void _selecionarAba(int indice) {
     setState(() => _aba = indice);
-    if (indice == 1 && !_buscouEstacoes && !_carregandoEstacoes) {
-      _carregarEstacoes('');
-    }
-    if (indice == 2 && !_buscouAudius && !_carregandoAudius) {
-      _carregarAudius('');
-    }
-    if (indice == 3 && !_buscouJioSaavn && !_carregandoJioSaavn) {
-      _carregarJioSaavn('');
-    }
-    if (indice == 4 && !_buscouPodcasts && !_carregandoPodcasts) {
-      _carregarPodcasts('');
-    }
-    if (indice == 5 && !_buscouAcervo && !_carregandoAcervo) {
-      _carregarAcervo('');
-    }
-    if (indice == 6 && !_buscouBandcamp && !_carregandoBandcamp) {
-      _carregarBandcamp('');
-    }
-    if (indice == 7 && !_buscouSoundCloud && !_carregandoSoundCloud) {
-      _carregarSoundCloud('');
-    }
-    if (indice == 8 && !_buscouYouTubeMusic && !_carregandoYouTubeMusic) {
-      _carregarYouTubeMusic('');
-    }
+    if (_precisaCarregarAba(indice)) _recarregarAbaAtual();
   }
+
+  bool _precisaCarregarAba(int indice) => switch (indice) {
+    1 => !_buscouEstacoes && !_carregandoEstacoes,
+    2 => !_buscouAudius && !_carregandoAudius,
+    3 => !_buscouJioSaavn && !_carregandoJioSaavn,
+    4 => !_buscouPodcasts && !_carregandoPodcasts,
+    5 => !_buscouAcervo && !_carregandoAcervo,
+    6 => !_buscouBandcamp && !_carregandoBandcamp,
+    7 => !_buscouSoundCloud && !_carregandoSoundCloud,
+    8 => !_buscouYouTubeMusic && !_carregandoYouTubeMusic,
+    _ => false,
+  };
 
   Future<void> _abrirConfiguracoes() async {
     await showModalBottomSheet<void>(
@@ -1709,25 +1677,17 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   void _aplicarFiltros(Filtros novos) {
-    final mudou = !novos.eIgual(_filtros);
-    setState(() {
-      _filtros = novos;
-      if (mudou) {
-        _buscouEstacoes = false;
-        _buscouAudius = false;
-        _buscouJioSaavn = false;
-        _buscouPodcasts = false;
-        _buscouAcervo = false;
-        _buscouBandcamp = false;
-        _buscouSoundCloud = false;
-        _buscouYouTubeMusic = false;
-      }
-    });
-    if (mudou) _recarregarAbaAtual();
+    if (novos.eIgual(_filtros)) return;
+    setState(() => _filtros = novos);
+    for (var indice = 1; indice <= 8; indice++) {
+      _carregarAba(indice);
+    }
   }
 
-  void _recarregarAbaAtual() {
-    switch (_aba) {
+  void _recarregarAbaAtual() => _carregarAba(_aba);
+
+  void _carregarAba(int indice) {
+    switch (indice) {
       case 1:
         _carregarEstacoes(_buscaController.text);
       case 2:
@@ -1752,60 +1712,75 @@ class _PlayerPageState extends State<PlayerPage> {
   @override
   Widget build(BuildContext context) {
     final temFaixa = _tituloAtual != null;
+    final item = _itemAtual;
+    final agoraTocando = _telaCheia && item != null;
     final tecladoAberto = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Scaffold(
-      appBar: AppBar(
-        toolbarHeight: 40,
-        titleSpacing: 12,
-        title: const Text(
-          'JamPlayer',
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-        ),
-        actions: [
-          if (_aba == 0)
-            IconButton(
-              tooltip: _t.adicionarMusicas,
-              iconSize: 22,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 40, height: 36),
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.library_music_outlined),
-              onPressed: _adicionarMusicas,
-            ),
-          IconButton(
-            tooltip: _t.configuracoes,
-            iconSize: 22,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints.tightFor(width: 40, height: 36),
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: _abrirConfiguracoes,
-          ),
-        ],
-      ),
-      body: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onTap: () => FocusScope.of(context).unfocus(),
-        child: Column(
-          children: [
-            if (_erro != null)
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-                color: Theme.of(context).colorScheme.errorContainer,
-                child: Text(
-                  _erro!,
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.onErrorContainer,
-                  ),
-                ),
+      appBar: agoraTocando
+          ? null
+          : AppBar(
+              toolbarHeight: 40,
+              titleSpacing: 12,
+              title: const Text(
+                'JamPlayer',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
               ),
-            Expanded(child: _conteudoAba()),
-            if (temFaixa && !tecladoAberto) _barraDeReproducao(_tituloAtual!),
-          ],
-        ),
-      ),
-      bottomNavigationBar: tecladoAberto ? null : _barraAbas(),
+              actions: [
+                if (_aba == 0)
+                  IconButton(
+                    tooltip: _t.adicionarMusicas,
+                    iconSize: 22,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 40,
+                      height: 36,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.library_music_outlined),
+                    onPressed: _adicionarMusicas,
+                  ),
+                IconButton(
+                  tooltip: _t.configuracoes,
+                  iconSize: 22,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 40,
+                    height: 36,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.settings_outlined),
+                  onPressed: _abrirConfiguracoes,
+                ),
+              ],
+            ),
+      body: agoraTocando
+          ? _telaAgoraTocando(item)
+          : GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: () => FocusScope.of(context).unfocus(),
+              child: Column(
+                children: [
+                  if (_erro != null)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+                      color: Theme.of(context).colorScheme.errorContainer,
+                      child: Text(
+                        _erro!,
+                        style: TextStyle(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.onErrorContainer,
+                        ),
+                      ),
+                    ),
+                  Expanded(child: _conteudoAba()),
+                  if (temFaixa && !tecladoAberto)
+                    _barraDeReproducao(_tituloAtual!),
+                ],
+              ),
+            ),
+      bottomNavigationBar: agoraTocando || tecladoAberto ? null : _barraAbas(),
     );
   }
 
@@ -2024,19 +1999,20 @@ class _PlayerPageState extends State<PlayerPage> {
 
   Widget _listaPaginada({
     required int quantidade,
-    required bool temMais,
-    required VoidCallback onCarregarMais,
     required IndexedWidgetBuilder itemBuilder,
+    bool temMais = false,
+    VoidCallback? onCarregarMais,
   }) {
+    final mostrarRodape = temMais && onCarregarMais != null;
     return Expanded(
       child: ListView.builder(
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        itemCount: quantidade + (temMais ? 1 : 0),
+        itemCount: quantidade + (mostrarRodape ? 1 : 0),
         itemBuilder: (context, i) {
           if (i >= quantidade) {
             if (!_carregandoMais) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted) onCarregarMais();
+                if (mounted) onCarregarMais!();
               });
             }
             return const Padding(
@@ -2278,7 +2254,7 @@ class _PlayerPageState extends State<PlayerPage> {
             subtitulo: podcast.artista,
             onVoltar: () => setState(() {
               _podcastAberto = null;
-              _erro = null;
+              _erros.remove(4);
             }),
           ),
           if (_carregandoEpisodios)
@@ -2375,7 +2351,7 @@ class _PlayerPageState extends State<PlayerPage> {
             subtitulo: item.criador,
             onVoltar: () => setState(() {
               _itemAcervoAberto = null;
-              _erro = null;
+              _erros.remove(5);
             }),
           ),
           if (_carregandoFaixas)
@@ -2485,8 +2461,6 @@ class _PlayerPageState extends State<PlayerPage> {
         else
           _listaPaginada(
             quantidade: _faixasBandcamp.length,
-            temMais: _temMaisBandcamp,
-            onCarregarMais: () {},
             itemBuilder: (context, i) {
               final faixa = _faixasBandcamp[i];
               final selecionada =
@@ -2602,8 +2576,6 @@ class _PlayerPageState extends State<PlayerPage> {
         else
           _listaPaginada(
             quantidade: _faixasYouTubeMusic.length,
-            temMais: _temMaisYouTubeMusic,
-            onCarregarMais: () {},
             itemBuilder: (context, i) {
               final faixa = _faixasYouTubeMusic[i];
               final selecionada =
@@ -2642,150 +2614,278 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
-  Widget _barraDeReproducao(String titulo) {
+  void _abrirAgoraTocando() {
+    if (_itemAtual == null || _telaCheia) return;
+    setState(() {
+      _telaCheia = true;
+      _arrastoAgoraTocando = 0;
+    });
+  }
+
+  void _fecharAgoraTocando() {
+    setState(() {
+      _telaCheia = false;
+      _arrastoAgoraTocando = 0;
+    });
+  }
+
+  Widget _telaAgoraTocando(MediaItem item) {
     final cor = Theme.of(context).colorScheme;
+    final arte = item.artUri;
+    final capa = arte != null && arte.toString().startsWith('http')
+        ? Image.network(
+            arte.toString(),
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => _capaAlternativa(cor),
+          )
+        : _capaAlternativa(cor);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onVerticalDragUpdate: (detalhes) {
+        final novo = _arrastoAgoraTocando + detalhes.delta.dy;
+        setState(() => _arrastoAgoraTocando = novo < 0 ? 0 : novo);
+      },
+      onVerticalDragEnd: (detalhes) {
+        final velocidade = detalhes.primaryVelocity ?? 0;
+        if (_arrastoAgoraTocando > 110 || velocidade > 700) {
+          _fecharAgoraTocando();
+        } else if (_arrastoAgoraTocando > 0) {
+          setState(() => _arrastoAgoraTocando = 0);
+        }
+      },
+      child: Transform.translate(
+        offset: Offset(0, _arrastoAgoraTocando),
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: _t.fechar,
+                      icon: const Icon(Icons.keyboard_arrow_down),
+                      onPressed: _fecharAgoraTocando,
+                    ),
+                    Expanded(
+                      child: Text(
+                        _t.tocandoAgora,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                    ),
+                    const SizedBox(width: 48),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: Center(
+                    child: AspectRatio(
+                      aspectRatio: 1,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(16),
+                        child: capa,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  item.title,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                if ((item.artist ?? '').isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    item.artist!,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodyMedium?.copyWith(color: cor.onSurfaceVariant),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                if (!_aoVivo) _sliderReproducao(),
+                const SizedBox(height: 8),
+                _botoesControle(grande: true),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _capaAlternativa(ColorScheme cor) {
+    return ColoredBox(
+      color: cor.surfaceContainerHighest,
+      child: Center(
+        child: Icon(Icons.music_note, size: 96, color: cor.onSurfaceVariant),
+      ),
+    );
+  }
+
+  Widget _botoesControle({bool grande = false}) {
+    return StreamBuilder<PlayerState>(
+      stream: _player.playerStateStream,
+      builder: (context, snapshot) {
+        final tocando = snapshot.data?.playing ?? _player.playing;
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            IconButton(
+              tooltip: _t.anterior,
+              iconSize: grande ? 38 : 22,
+              padding: EdgeInsets.zero,
+              constraints: BoxConstraints.tightFor(
+                width: grande ? 64 : 36,
+                height: grande ? 52 : 34,
+              ),
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.skip_previous),
+              onPressed: _aoVivo ? null : _paraAnterior,
+            ),
+            IconButton(
+              tooltip: tocando ? _t.pausar : _t.tocar,
+              iconSize: grande ? 64 : 32,
+              padding: EdgeInsets.zero,
+              constraints: BoxConstraints.tightFor(
+                width: grande ? 80 : 40,
+                height: grande ? 68 : 36,
+              ),
+              visualDensity: VisualDensity.compact,
+              icon: Icon(tocando ? Icons.pause_circle : Icons.play_circle),
+              onPressed: _alternarReproducao,
+            ),
+            IconButton(
+              tooltip: _t.proxima,
+              iconSize: grande ? 38 : 22,
+              padding: EdgeInsets.zero,
+              constraints: BoxConstraints.tightFor(
+                width: grande ? 64 : 36,
+                height: grande ? 52 : 34,
+              ),
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.skip_next),
+              onPressed: _aoVivo ? null : _paraProxima,
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _sliderReproducao() {
     final estiloTempo = Theme.of(
       context,
     ).textTheme.bodySmall?.copyWith(fontSize: 11);
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 2, 8, 2),
-      decoration: BoxDecoration(
-        color: cor.surfaceContainerHigh,
-        border: Border(top: BorderSide(color: cor.outlineVariant)),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  titulo,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleSmall?.copyWith(fontSize: 13),
-                ),
-              ),
-              if (_aoVivo)
-                Padding(
-                  padding: const EdgeInsets.only(right: 4),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.sensors, size: 14, color: cor.primary),
-                      const SizedBox(width: 4),
-                      Text(_t.aoVivo, style: const TextStyle(fontSize: 11)),
-                    ],
+    return StreamBuilder<Duration?>(
+      stream: _player.durationStream,
+      builder: (context, snapshotDuracao) {
+        final duracao = snapshotDuracao.data ?? Duration.zero;
+        return StreamBuilder<Duration>(
+          stream: _player.positionStream,
+          builder: (context, snapshotPosicao) {
+            final posicaoBruta = snapshotPosicao.data ?? Duration.zero;
+            final posicao = posicaoBruta > duracao && duracao > Duration.zero
+                ? duracao
+                : posicaoBruta;
+            final maximo = duracao.inMilliseconds <= 0
+                ? 1.0
+                : duracao.inMilliseconds.toDouble();
+            return Row(
+              children: [
+                Text(formatarDuracao(posicao), style: estiloTempo),
+                Expanded(
+                  child: SizedBox(
+                    height: 22,
+                    child: SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 2,
+                        thumbShape: const RoundSliderThumbShape(
+                          enabledThumbRadius: 5,
+                        ),
+                        overlayShape: const RoundSliderOverlayShape(
+                          overlayRadius: 11,
+                        ),
+                      ),
+                      child: Slider(
+                        value: posicao.inMilliseconds.toDouble().clamp(
+                          0,
+                          maximo,
+                        ),
+                        max: maximo,
+                        onChanged: duracao > Duration.zero
+                            ? (valor) => _player.seek(
+                                Duration(milliseconds: valor.round()),
+                              )
+                            : null,
+                      ),
+                    ),
                   ),
                 ),
-              StreamBuilder<PlayerState>(
-                stream: _player.playerStateStream,
-                builder: (context, snapshot) {
-                  final tocando = snapshot.data?.playing ?? _player.playing;
-                  return Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: _t.anterior,
-                        iconSize: 22,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 36,
-                          height: 34,
-                        ),
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.skip_previous),
-                        onPressed: _aoVivo ? null : _paraAnterior,
-                      ),
-                      IconButton(
-                        tooltip: tocando ? _t.pausar : _t.tocar,
-                        iconSize: 32,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 40,
-                          height: 36,
-                        ),
-                        visualDensity: VisualDensity.compact,
-                        icon: Icon(
-                          tocando ? Icons.pause_circle : Icons.play_circle,
-                        ),
-                        onPressed: _alternarReproducao,
-                      ),
-                      IconButton(
-                        tooltip: _t.proxima,
-                        iconSize: 22,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 36,
-                          height: 34,
-                        ),
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.skip_next),
-                        onPressed: _aoVivo ? null : _paraProxima,
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ],
-          ),
-          if (!_aoVivo)
-            StreamBuilder<Duration?>(
-              stream: _player.durationStream,
-              builder: (context, snapshotDuracao) {
-                final duracao = snapshotDuracao.data ?? Duration.zero;
-                return StreamBuilder<Duration>(
-                  stream: _player.positionStream,
-                  builder: (context, snapshotPosicao) {
-                    final posicaoBruta = snapshotPosicao.data ?? Duration.zero;
-                    final posicao =
-                        posicaoBruta > duracao && duracao > Duration.zero
-                        ? duracao
-                        : posicaoBruta;
-                    final maximo = duracao.inMilliseconds <= 0
-                        ? 1.0
-                        : duracao.inMilliseconds.toDouble();
-                    return Row(
+                Text(formatarDuracao(duracao), style: estiloTempo),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _barraDeReproducao(String titulo) {
+    final cor = Theme.of(context).colorScheme;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _abrirAgoraTocando,
+      onVerticalDragEnd: (detalhes) {
+        if ((detalhes.primaryVelocity ?? 0) < -150) _abrirAgoraTocando();
+      },
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 2, 8, 2),
+        decoration: BoxDecoration(
+          color: cor.surfaceContainerHigh,
+          border: Border(top: BorderSide(color: cor.outlineVariant)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    titulo,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.titleSmall?.copyWith(fontSize: 13),
+                  ),
+                ),
+                if (_aoVivo)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(formatarDuracao(posicao), style: estiloTempo),
-                        Expanded(
-                          child: SizedBox(
-                            height: 22,
-                            child: SliderTheme(
-                              data: SliderTheme.of(context).copyWith(
-                                trackHeight: 2,
-                                thumbShape: const RoundSliderThumbShape(
-                                  enabledThumbRadius: 5,
-                                ),
-                                overlayShape: const RoundSliderOverlayShape(
-                                  overlayRadius: 11,
-                                ),
-                              ),
-                              child: Slider(
-                                value: posicao.inMilliseconds.toDouble().clamp(
-                                  0,
-                                  maximo,
-                                ),
-                                max: maximo,
-                                onChanged: duracao > Duration.zero
-                                    ? (valor) => _player.seek(
-                                        Duration(milliseconds: valor.round()),
-                                      )
-                                    : null,
-                              ),
-                            ),
-                          ),
-                        ),
-                        Text(formatarDuracao(duracao), style: estiloTempo),
+                        Icon(Icons.sensors, size: 14, color: cor.primary),
+                        const SizedBox(width: 4),
+                        Text(_t.aoVivo, style: const TextStyle(fontSize: 11)),
                       ],
-                    );
-                  },
-                );
-              },
+                    ),
+                  ),
+                _botoesControle(),
+              ],
             ),
-        ],
+            if (!_aoVivo) _sliderReproducao(),
+          ],
+        ),
       ),
     );
   }
@@ -2809,17 +2909,10 @@ class _PainelConfiguracoes extends StatefulWidget {
 }
 
 class _PainelConfiguracoesState extends State<_PainelConfiguracoes> {
-  late bool _ingles;
-  late Textos _t;
-  late Filtros _filtros;
+  late bool _ingles = widget.textos.ingles;
+  late final Filtros _filtros = Filtros.copia(widget.filtros);
 
-  @override
-  void initState() {
-    super.initState();
-    _ingles = widget.textos.ingles;
-    _t = widget.textos;
-    _filtros = Filtros.copia(widget.filtros);
-  }
+  Textos get _t => _ingles ? Textos.en : Textos.pt;
 
   List<int> get _anos {
     final atual = DateTime.now().year;
@@ -2871,8 +2964,9 @@ class _PainelConfiguracoesState extends State<_PainelConfiguracoes> {
     );
   }
 
-  String _textoOpcao((String, String, String) opcao) =>
-      _ingles ? opcao.$3 : opcao.$2;
+  List<(String, String)> _traduzir(List<(String, String, String)> opcoes) => [
+    for (final opcao in opcoes) (opcao.$1, _ingles ? opcao.$3 : opcao.$2),
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -2910,13 +3004,8 @@ class _PainelConfiguracoesState extends State<_PainelConfiguracoes> {
                 ],
                 selected: {_ingles},
                 onSelectionChanged: (selecao) {
-                  final ingles = selecao.first;
-                  final textos = ingles ? Textos.en : Textos.pt;
-                  setState(() {
-                    _ingles = ingles;
-                    _t = textos;
-                  });
-                  widget.aoMudarIdioma(textos);
+                  setState(() => _ingles = selecao.first);
+                  widget.aoMudarIdioma(_t);
                 },
               ),
               const Divider(height: 24),
@@ -2933,28 +3022,19 @@ class _PainelConfiguracoesState extends State<_PainelConfiguracoes> {
               _seletor(
                 rotulo: _t.filtroRegiao,
                 valor: _filtros.regiao,
-                opcoes: [
-                  for (final opcao in _opcoesRegiao)
-                    (opcao.$1, _textoOpcao(opcao)),
-                ],
+                opcoes: _traduzir(_opcoesRegiao),
                 aoMudar: (valor) => _filtros.regiao = valor,
               ),
               _seletor(
                 rotulo: _t.filtroIdioma,
                 valor: _filtros.idioma,
-                opcoes: [
-                  for (final opcao in _opcoesIdioma)
-                    (opcao.$1, _textoOpcao(opcao)),
-                ],
+                opcoes: _traduzir(_opcoesIdioma),
                 aoMudar: (valor) => _filtros.idioma = valor,
               ),
               _seletor(
                 rotulo: _t.filtroGenero,
                 valor: _filtros.genero,
-                opcoes: [
-                  for (final opcao in _opcoesGenero)
-                    (opcao.$1, _textoOpcao(opcao)),
-                ],
+                opcoes: _traduzir(_opcoesGenero),
                 aoMudar: (valor) => _filtros.genero = valor,
               ),
               _seletor(
@@ -2995,5 +3075,3 @@ class _PainelConfiguracoesState extends State<_PainelConfiguracoes> {
     );
   }
 }
-
-bool ingles(Textos textos) => textos.ingles;

@@ -31,6 +31,10 @@ const String youtubeMusicPlayerUrl =
 const String youtubeMusicTermoDestaque = 'top hits';
 const String youtubeMusicClientVersion = '1.20240101.00.00';
 const String youtubeMusicSongsParams = 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D';
+const String youtubeProducerClientVersion = '0.147.945';
+const String youtubeProducerUserAgent =
+    'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 '
+    'like Mac OS X;) ';
 const String youtubeIosClientVersion = '20.10.4';
 const String youtubeIosUserAgent =
     'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_2_1 like '
@@ -842,7 +846,7 @@ String? parsearProximaSoundCloud(String corpo) {
   return proxima;
 }
 
-String idiomaJioSaavn(String codigo) {
+String idiomaConteudo(String codigo) {
   const mapa = <String, String>{
     'pt': 'portuguese',
     'en': 'english',
@@ -858,22 +862,6 @@ String idiomaJioSaavn(String codigo) {
     'ta': 'tamil',
     'te': 'telugu',
     'pa': 'punjabi',
-  };
-  return mapa[codigo] ?? '';
-}
-
-String idiomaRadioBrowser(String codigo) {
-  const mapa = <String, String>{
-    'pt': 'portuguese',
-    'en': 'english',
-    'hi': 'hindi',
-    'es': 'spanish',
-    'fr': 'french',
-    'de': 'german',
-    'it': 'italian',
-    'ja': 'japanese',
-    'ko': 'korean',
-    'ar': 'arabic',
   };
   return mapa[codigo] ?? '';
 }

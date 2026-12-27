@@ -356,10 +356,10 @@ void main() {
     );
     expect(parsearProximaSoundCloud('{"collection": []}'), isNull);
     expect(parsearProximaSoundCloud('{"next_href": null}'), isNull);
-    expect(idiomaJioSaavn('hi'), 'hindi');
-    expect(idiomaJioSaavn('pt'), 'portuguese');
-    expect(idiomaJioSaavn('xx'), '');
-    expect(idiomaRadioBrowser('en'), 'english');
+    expect(idiomaConteudo('hi'), 'hindi');
+    expect(idiomaConteudo('pt'), 'portuguese');
+    expect(idiomaConteudo('xx'), '');
+    expect(idiomaConteudo('en'), 'english');
     final filtros = Filtros();
     expect(filtros.vazio, isTrue);
     filtros.genero = 'rock';
