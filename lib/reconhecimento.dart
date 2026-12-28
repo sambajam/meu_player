@@ -8,6 +8,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:audio_session/audio_session.dart';
 import 'package:http/http.dart' as http;
 import 'package:record/record.dart';
 
@@ -488,7 +489,39 @@ Future<MusicaReconhecida?> reconhecerShazam(
 class ReconhecedorMusica {
   final AudioRecorder _gravador = AudioRecorder();
 
+  static const IosRecordConfig _configIosGravacao = IosRecordConfig(
+    categoryOptions: [
+      IosAudioCategoryOption.defaultToSpeaker,
+      IosAudioCategoryOption.allowBluetooth,
+    ],
+  );
+
   Future<bool> temPermissao() => _gravador.hasPermission();
+
+  /// No iOS, o player deixa a sessão de áudio em modo de reprodução.
+  /// A gravação só ativa o microfone no modo playAndRecord.
+  Future<void> _prepararSessaoGravacao() async {
+    final sessao = await AudioSession.instance;
+    await sessao.configure(
+      AudioSessionConfiguration(
+        avAudioSessionCategory: AVAudioSessionCategory.playAndRecord,
+        avAudioSessionCategoryOptions:
+            AVAudioSessionCategoryOptions.defaultToSpeaker |
+            AVAudioSessionCategoryOptions.allowBluetooth,
+        avAudioSessionMode: AVAudioSessionMode.defaultMode,
+      ),
+    );
+    await sessao.setActive(true);
+  }
+
+  Future<void> _restaurarSessaoMusica() async {
+    try {
+      final sessao = await AudioSession.instance;
+      await sessao.configure(const AudioSessionConfiguration.music());
+    } catch (_) {
+      // Mantém a sessão atual.
+    }
+  }
 
   Future<MusicaReconhecida?> reconhecer({
     int segundos = 6,
@@ -497,18 +530,35 @@ class ReconhecedorMusica {
     if (!await temPermissao()) {
       throw Exception('permissão do microfone negada');
     }
+    final ios = Platform.isIOS;
+    if (ios) {
+      await _gravador.ios?.manageAudioSession(false);
+      await _prepararSessaoGravacao();
+    }
     final arquivo = File(
       '${Directory.systemTemp.path}/jamplayer_ouvinte_'
       '${DateTime.now().millisecondsSinceEpoch}.pcm',
     );
-    await _gravador.start(
-      const RecordConfig(
-        encoder: AudioEncoder.pcm16bits,
-        sampleRate: 44100,
-        numChannels: 1,
-      ),
-      path: arquivo.path,
+    final config = RecordConfig(
+      encoder: AudioEncoder.pcm16bits,
+      sampleRate: 44100,
+      numChannels: 1,
+      iosConfig: ios ? _configIosGravacao : const IosRecordConfig(),
     );
+    try {
+      await _gravador.start(config, path: arquivo.path);
+    } catch (e) {
+      if (!ios) rethrow;
+      // Tenta de novo: reativa a sessão de gravação do zero.
+      try {
+        await _gravador.stop();
+      } catch (_) {
+        // Nada gravando.
+      }
+      await _restaurarSessaoMusica();
+      await _prepararSessaoGravacao();
+      await _gravador.start(config, path: arquivo.path);
+    }
     try {
       await Future.delayed(Duration(seconds: segundos));
       final caminho = await _gravador.stop();
@@ -532,6 +582,7 @@ class ReconhecedorMusica {
       } catch (_) {
         // Já parado.
       }
+      if (ios) await _restaurarSessaoMusica();
     }
   }
 

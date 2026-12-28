@@ -194,7 +194,7 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _iaCover = false;
   bool _iaInstrumental = false;
   bool _iaAcapela = false;
-  String _iaIdiomaLetra = 'English';
+  String _iaIdiomaLetra = 'Brazilian Portuguese';
   String _iaModo = 'full';
   String _iaArquivoOrigem = '';
   IaAnaliseFonte? _iaAnalise;
@@ -2550,9 +2550,9 @@ class _PlayerPageState extends State<PlayerPage> {
       });
       return;
     }
-    if (_iaCover && _iaAnalise == null) {
+    if (_iaCover && _iaArquivoOrigem.isEmpty) {
       setState(() {
-        _iaErro = _t.aiSemAnalise;
+        _iaErro = _t.aiSemOrigem;
         _iaStatus = '';
       });
       return;
@@ -2573,10 +2573,11 @@ class _PlayerPageState extends State<PlayerPage> {
     }
     final modo = _iaInstrumental
         ? 'off'
-        : _iaCover && _iaAnalise != null
+        : _iaCover
         ? 'full'
         : _iaModo;
     final abc = _iaCover ? (_iaAnalise?.abc ?? '') : '';
+    final arquivoOrigem = _iaCover ? _iaArquivoOrigem : '';
     setState(() {
       _iaGerandoMusica = true;
       _iaErro = null;
@@ -2588,6 +2589,7 @@ class _PlayerPageState extends State<PlayerPage> {
         letras: letras,
         modo: modo,
         abc: abc,
+        arquivoOrigem: arquivoOrigem,
         seed: DateTime.now().millisecondsSinceEpoch % 1000000,
         aoStatus: (status) {
           if (mounted) setState(() => _iaStatus = status);
@@ -2769,46 +2771,45 @@ class _PlayerPageState extends State<PlayerPage> {
             ),
           ),
           const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: DropdownButtonFormField<String>(
-                  initialValue: _iaIdiomaLetra,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                    labelText: _t.aiIdioma,
-                    border: const OutlineInputBorder(),
-                    isDense: true,
+          DropdownButtonFormField<String>(
+            initialValue: _iaIdiomaLetra,
+            isExpanded: true,
+            decoration: InputDecoration(
+              labelText: _t.aiIdioma,
+              border: const OutlineInputBorder(),
+            ),
+            items: [
+              for (final idioma in iaIdiomasLetra)
+                DropdownMenuItem(
+                  value: idioma.$1,
+                  child: Text(
+                    _textos.ingles ? idioma.$1 : idioma.$2,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  items: [
-                    for (final idioma in iaIdiomasLetra)
-                      DropdownMenuItem(
-                        value: idioma.$1,
-                        child: Text(_textos.ingles ? idioma.$1 : idioma.$2),
-                      ),
-                  ],
-                  onChanged: _iaGerandoLetra
-                      ? null
-                      : (valor) {
-                          if (valor != null) {
-                            setState(() => _iaIdiomaLetra = valor);
-                          }
-                        },
                 ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.tonalIcon(
-                onPressed: ocupado ? null : _gerarLetraIa,
-                icon: _iaGerandoLetra
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.edit_note),
-                label: Text(_t.aiGerarLetra),
-              ),
             ],
+            onChanged: _iaGerandoLetra
+                ? null
+                : (valor) {
+                    if (valor != null) {
+                      setState(() => _iaIdiomaLetra = valor);
+                    }
+                  },
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.tonalIcon(
+              onPressed: ocupado ? null : _gerarLetraIa,
+              icon: _iaGerandoLetra
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.edit_note),
+              label: Text(_t.aiGerarLetra),
+            ),
           ),
         ],
         const SizedBox(height: 16),
@@ -2878,6 +2879,10 @@ class _PlayerPageState extends State<PlayerPage> {
 
   Future<void> _reconhecerMusica() async {
     if (_ouvindo || _identificando) return;
+    final tocandoAntes = _player.playing;
+    if (tocandoAntes) {
+      await _player.pause();
+    }
     setState(() {
       _ouvindo = true;
       _identificando = false;
@@ -2912,6 +2917,10 @@ class _PlayerPageState extends State<PlayerPage> {
             ? _t.permissaoMicrofone
             : _t.erroReconhecer(mensagem);
       });
+    } finally {
+      if (tocandoAntes && mounted) {
+        await _player.play();
+      }
     }
   }
 

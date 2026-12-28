@@ -537,7 +537,17 @@ void main() {
       expect(find.text('YouTube Music'), findsOneWidget);
       expect(find.text('AI-Music'), findsOneWidget);
       expect(find.text('Reconhecer'), findsOneWidget);
-      expect(iaIdiomasLetra, isNotEmpty);
+      expect(
+        iaIdiomasLetra.map((idioma) => idioma.$1),
+        [
+          'Brazilian Portuguese',
+          'American English',
+          'Swedish',
+          'Spanish',
+          'French',
+          'Italian',
+        ],
+      );
       expect(find.byTooltip('Configurações'), findsOneWidget);
       expect(find.byTooltip('Buscar'), findsNothing);
     },

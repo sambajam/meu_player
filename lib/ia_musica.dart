@@ -1,4 +1,5 @@
-// Cliente da API pública do YuE2 (gerador de música com IA) em Gradio.
+// Cliente dos serviços públicos de IA em Gradio: YuE2 (gerador de música com
+// IA), ACE Music (servidor reserva) e um gerador gratuito de letras.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -7,14 +8,25 @@ import 'package:http/http.dart' as http;
 
 const String iaMusicaUrl = 'https://adexinc-yue2-studio.hf.space';
 const String iaMusicaUrlCompleta = 'https://mrfakename-yue2-3b.hf.space';
+const String aceMusicaUrl = 'https://ace-music-ace-music-v1-flash.hf.space';
+const String letrasIaUrl = 'https://text.pollinations.ai/openai';
 
 const List<(String, String)> iaIdiomasLetra = [
-  ('English', 'Inglês'),
+  ('Brazilian Portuguese', 'Português brasileiro'),
+  ('American English', 'Inglês americano'),
+  ('Swedish', 'Sueco'),
   ('Spanish', 'Espanhol'),
-  ('Chinese', 'Chinês'),
-  ('Japanese', 'Japonês'),
-  ('Korean', 'Coreano'),
-  ('Cantonese', 'Cantonês'),
+  ('French', 'Francês'),
+  ('Italian', 'Italiano'),
+];
+
+const String _estruturaPadrao =
+    'Verse – Chorus – Verse – Chorus – Bridge – Chorus – Outro';
+
+const List<String> _estruturasYue = [
+  _estruturaPadrao,
+  'Verse – Pre-Chorus – Chorus – Verse – Pre-Chorus – Chorus – Bridge – Chorus',
+  'Intro – Verse – Chorus – Instrumental – Verse – Chorus – Outro',
 ];
 
 class IaMusicaErro implements Exception {
@@ -26,14 +38,25 @@ class IaMusicaErro implements Exception {
   String toString() => mensagem;
 }
 
+bool _ehErroDeCota(String texto) {
+  final minusculo = texto.toLowerCase();
+  return minusculo.contains('zerogpu') ||
+      minusculo.contains('quota') ||
+      minusculo.contains('runs limit') ||
+      minusculo.contains('gpu duration') ||
+      minusculo.contains('maximum allowed') ||
+      minusculo.contains('limite diário') ||
+      minusculo.contains('cota');
+}
+
 String _mensagemErro(Object erro) {
-  final texto = erro.toString();
-  if (texto.contains('ZeroGPU') || texto.contains('GPU duration')) {
-    return 'O servidor gratuito do YuE2 está sem capacidade agora. '
-        'Tente de novo mais tarde.';
+  final texto = erro.toString().trim();
+  if (_ehErroDeCota(texto)) {
+    return 'O limite diário gratuito dos servidores de IA foi atingido '
+        'nesta rede. Tente de novo mais tarde.';
   }
-  if (texto.contains('quota') || texto.contains('Quota')) {
-    return 'A cota gratuita do YuE2 acabou por hoje. Tente de novo amanhã.';
+  if (texto.isEmpty || texto == 'null') {
+    return 'O servidor de IA não respondeu. Tente de novo.';
   }
   return texto;
 }
@@ -57,14 +80,18 @@ Future<String> _iniciarGradio(
   }
   if (resposta.statusCode != 200) {
     throw IaMusicaErro(
-      'O servidor do YuE2 respondeu ${resposta.statusCode} '
-      '(${_mensagemErro(resposta.body)})',
+      'O servidor de IA respondeu ${resposta.statusCode}.',
     );
   }
-  final corpo = jsonDecode(resposta.body);
+  Object? corpo;
+  try {
+    corpo = jsonDecode(resposta.body);
+  } catch (_) {
+    corpo = null;
+  }
   final evento = corpo is Map ? (corpo['event_id'] ?? '').toString() : '';
   if (evento.isEmpty) {
-    throw IaMusicaErro('Resposta do YuE2 sem identificador de tarefa.');
+    throw IaMusicaErro('Resposta do servidor de IA sem identificador de tarefa.');
   }
   return evento;
 }
@@ -89,7 +116,7 @@ Future<List<Object?>> _aguardarGradio(
         .timeout(const Duration(seconds: 60));
     if (resposta.statusCode != 200) {
       throw IaMusicaErro(
-        'O servidor do YuE2 respondeu ${resposta.statusCode}',
+        'O servidor de IA respondeu ${resposta.statusCode}.',
       );
     }
     var tipoEvento = '';
@@ -112,12 +139,12 @@ Future<List<Object?>> _aguardarGradio(
                     completo.complete(lista);
                   } else {
                     completo.completeError(
-                      IaMusicaErro('Resposta do YuE2 inválida.'),
+                      IaMusicaErro('Resposta do servidor de IA inválida.'),
                     );
                   }
                 } catch (_) {
                   completo.completeError(
-                    IaMusicaErro('Resposta do YuE2 inválida.'),
+                    IaMusicaErro('Resposta do servidor de IA inválida.'),
                   );
                 }
               }
@@ -128,15 +155,23 @@ Future<List<Object?>> _aguardarGradio(
                   final erro = jsonDecode(dados);
                   if (erro is Map && erro['error'] != null) {
                     mensagem = erro['error'].toString();
+                  } else if (erro != null) {
+                    mensagem = erro.toString();
+                  } else {
+                    mensagem = '';
                   }
                 } catch (_) {
                   // Mantém o texto original.
+                }
+                if (mensagem.trim().isEmpty || mensagem.trim() == 'null') {
+                  mensagem = 'O limite diário gratuito dos servidores de IA '
+                      'foi atingido nesta rede. Tente de novo mais tarde.';
                 }
                 completo.completeError(IaMusicaErro(_mensagemErro(mensagem)));
               }
             } else if (tipoEvento == 'generating' ||
                 tipoEvento == 'progress') {
-              aoStatus?.call('Gerando no YuE2... aguarde.');
+              aoStatus?.call('Gerando a música... aguarde.');
             }
           },
           onError: (Object erro) {
@@ -147,7 +182,9 @@ Future<List<Object?>> _aguardarGradio(
           onDone: () {
             if (!completo.isCompleted) {
               completo.completeError(
-                IaMusicaErro('A conexão com o YuE2 terminou antes do fim.'),
+                IaMusicaErro(
+                  'A conexão com o servidor de IA terminou antes do fim.',
+                ),
               );
             }
           },
@@ -157,7 +194,7 @@ Future<List<Object?>> _aguardarGradio(
       limite,
       onTimeout: () {
         throw IaMusicaErro(
-          'O YuE2 demorou demais para responder. Tente de novo.',
+          'O servidor de IA demorou demais para responder. Tente de novo.',
         );
       },
     );
@@ -171,6 +208,7 @@ String _urlDeArquivo(String base, Object? valor) {
   if (valor is Map) {
     final url = (valor['url'] ?? '').toString();
     if (url.startsWith('http')) return url;
+    if (url.startsWith('/')) return '$base$url';
     final caminho = (valor['path'] ?? '').toString();
     if (caminho.isNotEmpty) {
       return '$base/gradio_api/file=${Uri.encodeQueryComponent(caminho)}';
@@ -185,41 +223,172 @@ String _urlDeArquivo(String base, Object? valor) {
   return '';
 }
 
-/// Gera a letra de uma música com o modelo de letras do YuE2.
+/// Envia um arquivo local para o Gradio e devolve o caminho no servidor.
+Future<String> _enviarArquivoGradio(String base, String caminhoArquivo) async {
+  final arquivo = File(caminhoArquivo);
+  if (!await arquivo.exists()) {
+    throw IaMusicaErro('Arquivo de áudio não encontrado.');
+  }
+  final requisicao = http.MultipartRequest(
+    'POST',
+    Uri.parse('$base/gradio_api/upload'),
+  );
+  requisicao.files.add(
+    await http.MultipartFile.fromPath(
+      'files',
+      caminhoArquivo,
+      filename: caminhoArquivo.split(Platform.pathSeparator).last,
+    ),
+  );
+  final http.Response respostaUpload;
+  try {
+    final streamed = await requisicao.send().timeout(
+      const Duration(minutes: 2),
+    );
+    respostaUpload = await http.Response.fromStream(streamed);
+  } catch (e) {
+    throw IaMusicaErro(_mensagemErro(e));
+  }
+  if (respostaUpload.statusCode != 200) {
+    throw IaMusicaErro(
+      'O envio do áudio falhou (${respostaUpload.statusCode}).',
+    );
+  }
+  Object? caminhos;
+  try {
+    caminhos = jsonDecode(respostaUpload.body);
+  } catch (_) {
+    caminhos = null;
+  }
+  final caminhoServidor = caminhos is List && caminhos.isNotEmpty
+      ? caminhos.first.toString()
+      : '';
+  if (caminhoServidor.isEmpty) {
+    throw IaMusicaErro('O servidor não aceitou o arquivo.');
+  }
+  return caminhoServidor;
+}
+
+Future<String> _escreverLetraPollinations({
+  required String conceito,
+  required String estilo,
+  required String idioma,
+  required String estrutura,
+}) async {
+  final instrucao =
+      'You are a professional songwriter. Write the complete lyrics for a '
+      'song.\n'
+      'Song idea: $conceito\n'
+      'Musical style: $estilo\n'
+      'Language of the lyrics: $idioma. Write every line only in this '
+      'language.\n'
+      'Structure: $estrutura.\n'
+      'Mark each section with tags like [Verse], [Pre-Chorus], [Chorus], '
+      '[Bridge] and [Outro].\n'
+      'Return only the lyrics, with no title and no explanations.';
+  final http.Response resposta;
+  try {
+    resposta = await http
+        .post(
+          Uri.parse(letrasIaUrl),
+          headers: const {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'model': 'openai',
+            'messages': [
+              {
+                'role': 'system',
+                'content':
+                    'You write song lyrics. Follow the requested language and '
+                    'section tags exactly.',
+              },
+              {'role': 'user', 'content': instrucao},
+            ],
+          }),
+        )
+        .timeout(const Duration(seconds: 90));
+  } catch (e) {
+    throw IaMusicaErro(_mensagemErro(e));
+  }
+  if (resposta.statusCode != 200) {
+    throw IaMusicaErro(
+      'O gerador de letras respondeu ${resposta.statusCode}.',
+    );
+  }
+  Object? dados;
+  try {
+    dados = jsonDecode(resposta.body);
+  } catch (_) {
+    dados = null;
+  }
+  var texto = '';
+  if (dados is Map) {
+    final escolhas = dados['choices'];
+    if (escolhas is List && escolhas.isNotEmpty && escolhas.first is Map) {
+      final mensagem = (escolhas.first as Map)['message'];
+      if (mensagem is Map) texto = (mensagem['content'] ?? '').toString();
+    }
+  }
+  texto = texto
+      .replaceAll(RegExp(r'^```[a-zA-Z]*\s*'), '')
+      .replaceAll('```', '')
+      .trim();
+  if (texto.isEmpty) {
+    throw IaMusicaErro('O gerador de letras não devolveu texto.');
+  }
+  return texto;
+}
+
+/// Gera a letra de uma música com o modelo gratuito de texto.
+/// Se falhar, tenta o modelo de letras do YuE2.
 Future<String> iaEscreverLetra({
   required String conceito,
   required String estilo,
   required String idioma,
   required String estrutura,
 }) async {
-  final base = iaMusicaUrlCompleta;
-  final evento = await _iniciarGradio(base, 'write_lyrics', [
-    conceito.trim(),
-    estilo.trim(),
-    idioma,
-    estrutura,
-    42,
-  ]);
-  final resultado = await _aguardarGradio(
-    base,
-    'write_lyrics',
-    evento,
-    limite: const Duration(minutes: 3),
-  );
-  final texto = resultado.isNotEmpty ? (resultado.first ?? '').toString().trim() : '';
-  if (texto.isEmpty) throw IaMusicaErro('O YuE2 não devolveu letra.');
-  return texto;
+  try {
+    return await _escreverLetraPollinations(
+      conceito: conceito,
+      estilo: estilo,
+      idioma: idioma,
+      estrutura: estrutura,
+    );
+  } catch (erroTexto) {
+    final base = iaMusicaUrlCompleta;
+    final estruturaYue = _estruturasYue.contains(estrutura)
+        ? estrutura
+        : _estruturaPadrao;
+    try {
+      final evento = await _iniciarGradio(base, 'write_lyrics', [
+        conceito.trim(),
+        estilo.trim(),
+        idioma,
+        estruturaYue,
+        42,
+      ]);
+      final resultado = await _aguardarGradio(
+        base,
+        'write_lyrics',
+        evento,
+        limite: const Duration(minutes: 3),
+      );
+      final texto = resultado.isNotEmpty
+          ? (resultado.first ?? '').toString().trim()
+          : '';
+      if (texto.isEmpty) throw IaMusicaErro('O YuE2 não devolveu letra.');
+      return texto;
+    } catch (erroYue) {
+      throw IaMusicaErro(_mensagemErro(erroYue));
+    }
+  }
 }
 
-/// Gera uma música no YuE2 (criar do zero ou cover com partitura ABC).
-/// [estilo], [letras], [modo] (full, melody, off), [seed].
-/// [abc] é opcional; quando informado, vira um cover da melodia de origem.
-Future<String> iaGerarMusica({
+Future<String> _gerarMusicaYue({
   required String estilo,
   required String letras,
-  String modo = 'full',
-  String abc = '',
-  int seed = 42,
+  required String modo,
+  required String abc,
+  required int seed,
   void Function(String)? aoStatus,
 }) async {
   final base = iaMusicaUrl;
@@ -252,6 +421,100 @@ Future<String> iaGerarMusica({
   return url;
 }
 
+Future<String> _gerarMusicaAce({
+  required String estilo,
+  required String letras,
+  required int seed,
+  required String arquivoOrigem,
+  void Function(String)? aoStatus,
+}) async {
+  final base = aceMusicaUrl;
+  var capa = '';
+  if (arquivoOrigem.isNotEmpty) {
+    aoStatus?.call('Enviando o áudio de origem...');
+    capa = await _enviarArquivoGradio(base, arquivoOrigem);
+  }
+  aoStatus?.call('Música na fila do servidor reserva...');
+  final evento = await _iniciarGradio(base, 'compose', [
+    estilo.trim(),
+    letras.trim(),
+    60,
+    seed,
+    false,
+    capa,
+  ]);
+  final resultado = await _aguardarGradio(
+    base,
+    'compose',
+    evento,
+    limite: const Duration(minutes: 10),
+    aoStatus: aoStatus,
+  );
+  if (resultado.isEmpty) {
+    throw IaMusicaErro('O servidor reserva não devolveu áudio.');
+  }
+  final url = _urlDeArquivo(base, resultado.first);
+  if (url.isEmpty) {
+    throw IaMusicaErro('O servidor reserva não devolveu áudio.');
+  }
+  return url;
+}
+
+/// Gera uma música com IA (criar do zero ou cover).
+/// Usa o YuE2 primeiro. Se o YuE2 falhar, tenta o servidor reserva
+/// (ACE Music). [estilo], [letras], [modo] (full, melody, off), [seed].
+/// [abc] é opcional; quando informado, vira um cover da melodia de origem.
+/// [arquivoOrigem] é o áudio local da música de origem para o cover.
+Future<String> iaGerarMusica({
+  required String estilo,
+  required String letras,
+  String modo = 'full',
+  String abc = '',
+  int seed = 42,
+  String arquivoOrigem = '',
+  void Function(String)? aoStatus,
+}) async {
+  Object? erroYue;
+  final podeYue = arquivoOrigem.isEmpty || abc.trim().isNotEmpty;
+  if (podeYue) {
+    try {
+      return await _gerarMusicaYue(
+        estilo: estilo,
+        letras: letras,
+        modo: modo,
+        abc: abc,
+        seed: seed,
+        aoStatus: aoStatus,
+      );
+    } catch (e) {
+      erroYue = e;
+    }
+  }
+  aoStatus?.call('YuE2 ocupado. Tentando o servidor reserva (ACE Music)...');
+  try {
+    return await _gerarMusicaAce(
+      estilo: estilo,
+      letras: letras,
+      seed: seed,
+      arquivoOrigem: arquivoOrigem,
+      aoStatus: aoStatus,
+    );
+  } catch (e) {
+    final msgAce = _mensagemErro(e);
+    final msgYue = erroYue == null ? '' : _mensagemErro(erroYue);
+    if (_ehErroDeCota(msgAce) || _ehErroDeCota(msgYue)) {
+      throw IaMusicaErro(
+        'O limite diário gratuito dos servidores de IA foi atingido '
+        'nesta rede. Tente de novo mais tarde.',
+      );
+    }
+    if (msgYue.isNotEmpty && msgYue != msgAce) {
+      throw IaMusicaErro('YuE2: $msgYue. Reserva: $msgAce');
+    }
+    throw IaMusicaErro(msgAce);
+  }
+}
+
 class IaAnaliseFonte {
   IaAnaliseFonte({required this.abc, required this.letras});
 
@@ -262,37 +525,7 @@ class IaAnaliseFonte {
 /// Analisa um áudio de origem e extrai a melodia (ABC) e a letra.
 Future<IaAnaliseFonte> iaAnalisarFonte(String caminhoArquivo) async {
   final base = iaMusicaUrlCompleta;
-  final arquivo = File(caminhoArquivo);
-  if (!await arquivo.exists()) {
-    throw IaMusicaErro('Arquivo de áudio não encontrado.');
-  }
-  final requisicao = http.MultipartRequest(
-    'POST',
-    Uri.parse('$base/gradio_api/upload'),
-  );
-  requisicao.files.add(
-    await http.MultipartFile.fromPath(
-      'files',
-      caminhoArquivo,
-      filename: caminhoArquivo.split(Platform.pathSeparator).last,
-    ),
-  );
-  final respostaUpload = await requisicao.send().timeout(
-    const Duration(minutes: 2),
-  );
-  final corpoUpload = await respostaUpload.stream.bytesToString();
-  if (respostaUpload.statusCode != 200) {
-    throw IaMusicaErro(
-      'O envio do áudio ao YuE2 falhou (${respostaUpload.statusCode}).',
-    );
-  }
-  final caminhos = jsonDecode(corpoUpload);
-  final caminhoServidor = caminhos is List && caminhos.isNotEmpty
-      ? caminhos.first.toString()
-      : '';
-  if (caminhoServidor.isEmpty) {
-    throw IaMusicaErro('O YuE2 não aceitou o arquivo.');
-  }
+  final caminhoServidor = await _enviarArquivoGradio(base, caminhoArquivo);
   final evento = await _iniciarGradio(base, 'analyze_cover_source', [
     {
       'path': caminhoServidor,
