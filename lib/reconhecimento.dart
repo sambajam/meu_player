@@ -494,6 +494,11 @@ class ReconhecedorMusica {
       IosAudioCategoryOption.defaultToSpeaker,
       IosAudioCategoryOption.allowBluetooth,
     ],
+    // A sessão de áudio é configurada aqui em Dart (audio_session). Se o
+    // plugin do record tentar ativar a sessão de novo, o iOS pode recusar
+    // com "Session activation failed".
+    // ignore: deprecated_member_use
+    manageAudioSession: false,
   );
 
   Future<bool> temPermissao() => _gravador.hasPermission();
@@ -511,7 +516,10 @@ class ReconhecedorMusica {
         avAudioSessionMode: AVAudioSessionMode.defaultMode,
       ),
     );
-    await sessao.setActive(true);
+    final ativa = await sessao.setActive(true);
+    if (!ativa) {
+      throw Exception('não foi possível ativar o áudio do microfone');
+    }
   }
 
   Future<void> _restaurarSessaoMusica() async {
