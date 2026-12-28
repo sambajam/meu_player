@@ -492,7 +492,7 @@ class ReconhecedorMusica {
   static const IosRecordConfig _configIosGravacao = IosRecordConfig(
     categoryOptions: [
       IosAudioCategoryOption.defaultToSpeaker,
-      IosAudioCategoryOption.allowBluetooth,
+      IosAudioCategoryOption.allowBluetoothA2DP,
     ],
     // A sessão de áudio é configurada aqui em Dart (audio_session). Se o
     // plugin do record tentar ativar a sessão de novo, o iOS pode recusar
@@ -503,28 +503,59 @@ class ReconhecedorMusica {
 
   Future<bool> temPermissao() => _gravador.hasPermission();
 
-  /// No iOS, o player deixa a sessão de áudio em modo de reprodução.
-  /// A gravação só ativa o microfone no modo playAndRecord.
+  /// Desativa a sessão sem falhar se algum objeto de áudio ainda a segura.
+  Future<void> _desativarSessao(AudioSession sessao) async {
+    if (!sessao.isConfigured) return;
+    try {
+      await sessao.setActive(
+        false,
+        avAudioSessionSetActiveOptions:
+            AVAudioSessionSetActiveOptions.notifyOthersOnDeactivation,
+      );
+    } catch (_) {
+      // A sessão pode estar ocupada; segue para a próxima etapa.
+    }
+  }
+
+  /// No iOS, o player deixa a sessão ativa em modo de reprodução.
+  /// A sessão é desativada antes de trocar a categoria: o iOS pode recusar
+  /// ativar a sessão de gravação com "Session activation failed" se ela ainda
+  /// estiver ativa em outro modo.
   Future<void> _prepararSessaoGravacao() async {
     final sessao = await AudioSession.instance;
+    await _desativarSessao(sessao);
     await sessao.configure(
       AudioSessionConfiguration(
         avAudioSessionCategory: AVAudioSessionCategory.playAndRecord,
         avAudioSessionCategoryOptions:
             AVAudioSessionCategoryOptions.defaultToSpeaker |
-            AVAudioSessionCategoryOptions.allowBluetooth,
+            AVAudioSessionCategoryOptions.allowBluetoothA2dp,
         avAudioSessionMode: AVAudioSessionMode.defaultMode,
+        avAudioSessionSetActiveOptions: AVAudioSessionSetActiveOptions.none,
       ),
     );
-    final ativa = await sessao.setActive(true);
-    if (!ativa) {
-      throw Exception('não foi possível ativar o áudio do microfone');
+    Object? ultimoErro;
+    for (var tentativa = 0; tentativa < 3; tentativa++) {
+      if (tentativa > 0) {
+        await Future.delayed(Duration(milliseconds: 300 * tentativa));
+      }
+      try {
+        if (await sessao.setActive(true)) return;
+        ultimoErro = null;
+      } catch (e) {
+        ultimoErro = e;
+      }
     }
+    throw Exception(
+      'não foi possível ativar o áudio do microfone'
+      '${ultimoErro == null ? '' : ': $ultimoErro'}',
+    );
   }
 
   Future<void> _restaurarSessaoMusica() async {
     try {
       final sessao = await AudioSession.instance;
+      await _desativarSessao(sessao);
       await sessao.configure(const AudioSessionConfiguration.music());
     } catch (_) {
       // Mantém a sessão atual.
@@ -563,7 +594,6 @@ class ReconhecedorMusica {
       } catch (_) {
         // Nada gravando.
       }
-      await _restaurarSessaoMusica();
       await _prepararSessaoGravacao();
       await _gravador.start(config, path: arquivo.path);
     }
